@@ -1,0 +1,14 @@
+#!/bin/sh
+# Git flow guard (CLAUDE.md, section Git): commits go only to work branches.
+branch=$(git symbolic-ref --short -q HEAD)
+case "$branch" in
+  "") exit 0 ;; # detached HEAD: rebase or bisect in progress
+  feature/*|fix/*|release/*|hotfix/*) exit 0 ;;
+  main|dev)
+    echo "Refused: no direct commits to '$branch'." >&2
+    echo "Create a branch from dev: git switch -c feature/<topic> dev" >&2 ;;
+  *)
+    echo "Refused: branch '$branch' does not follow the git flow." >&2
+    echo "Allowed: feature/<topic>, fix/<topic>, release/<version>, hotfix/<topic>" >&2 ;;
+esac
+exit 1
