@@ -96,6 +96,8 @@ Git flow, the same model Forge applies to products (design section 2):
 | `hotfix/<topic>` | `main` | `main` and `dev` | Pull request, merge commit, then the tag |
 
 - Never commit directly to `main` or `dev`. Never force-push them.
+- The flow is enforced, not just described: git hooks in `.githooks/` (enabled by `npm install`) refuse wrong branches and direct pushes. Never bypass them: no `--no-verify`, no editing or disabling hooks, no changing `core.hooksPath`. If a hook stops you, the action is wrong, not the hook.
+- This applies to every agent and subagent working in this repository. When delegating work, pass these rules on.
 - Start every task on a new branch from an up-to-date `dev`.
 - Commit and push only when asked. Merging a pull request is the user's decision.
 - Small commits, imperative subject, requirement codes in the body.
