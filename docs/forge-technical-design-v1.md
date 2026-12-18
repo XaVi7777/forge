@@ -1,0 +1,483 @@
+# Forge: Technical Design (V1)
+
+Date: 2026-12-15. Owner: Ivan. Status: draft for review.
+
+This document answers the question "how it is built": repositories, branches, roles, skills, ticket workflow, gates, file formats and the build order. Requirements and the Definition of Done live in `forge-platform-spec-v1.md` (FR and NFR codes refer to it). Numbers marked "(proposed)" are not agreed. Statements marked "(to verify)" depend on the four manual checks in section 12.
+
+## 1. Workspace and repositories
+
+Forge works not with one repository but with a product workspace: code repositories (one to several) and one product service repository. Forge itself lives in a third place, the platform repository, whose version is pinned in the project profile.
+
+| Where | What it holds | Who writes |
+|---|---|---|
+| Forge platform repository | Orchestrator, provider adapter, role descriptions, skills and rules by layer, stack templates, reference tasks | People, and the slow loop through PRs |
+| Product service repository | Project profile, beads tracker, Gherkin scenarios, API contracts, data model with invariants, responsibility map, project pitfalls, version manifest, shared compose and e2e tests, cost journal extracts | The orchestrator and the planning, QA and analysis agents |
+| Code repositories | Product code, unit tests, migrations, `AGENTS.md` | Executors through ticket branches |
+| Data folder on the machine | Event journal (SQLite), working copies, agent logs, account tokens | The orchestrator only |
+
+Layout of the service repository:
+
+```
+product.yaml                 project profile
+.beads/                      ticket tracker (Dolt database, written only by the orchestrator)
+features/<epic>/*.feature    Gherkin scenarios
+contracts/openapi.yaml       API contracts
+data-model/model.md          entities and relations
+data-model/invariants.yaml   database invariants with check queries
+owners.yaml                  responsibility map
+pitfalls/*.md                project pitfalls
+e2e/                         end-to-end tests and the shared docker-compose
+manifest/<epic>.yaml         which repository commits were verified together
+reports/                     run reports and cost extracts
+```
+
+Rules for working with several repositories:
+
+- A ticket belongs to exactly one repository. A task touching two repositories is split into a contract ticket and one ticket per side.
+- The contract ticket goes first: `contracts/openapi.yaml` changes, then the dependent frontend and backend tickets work in parallel.
+- The epic branch has the same name in all affected repositories.
+- E2e regression runs on the commit set from the manifest. The orchestrator updates the manifest after every green regression.
+- On a greenfield start the planner may propose a monorepo. Then there is one code repository, and the service repository stays separate.
+
+## 2. Branch model
+
+| Branch | From | Merges into | Who merges | How |
+|---|---|---|---|---|
+| `main` | | | Human | Only from `release/*`, each release with a version tag |
+| `dev` | `main` | | Human | Accepts epic PRs |
+| `epic/<Linear feature id>` | `dev` | `dev` | Human accepts the PR opened by Forge | Merge commit, the run report is in the PR |
+| `ticket/<beads id>` | epic branch | epic branch | Orchestrator only, through the merge queue | Squash, one ticket equals one commit |
+| `release/<version>` | `dev` | `main` and `dev` | Human | Outside V1 |
+
+- Beads state is not a branch. It lives in a Dolt database under `.beads/` and the orchestrator pushes it to the service repository's remote as `refs/dolt/data`. Beads also creates the helper branch `__dolt_remote_info__` there; it is excluded from CI.
+
+- An agent pushes only to its own ticket branch. Only the orchestrator has rights to the other branches, and only a human to `main` and `dev`. This is enforced by branch protection in GitHub.
+- One merge queue per repository. Before merging, the ticket branch is rebased onto the fresh epic branch, and the ticket gate and the related e2e scenarios run again.
+- If the epic branch turns red after a merge, the orchestrator reverts the last squash commit and returns the ticket to work with a reason code.
+- The first epic of any product is the scaffold. It creates the repositories, CI, compose, an empty database schema and a "walking skeleton" on which one end-to-end test passes.
+- The epic branch regularly pulls `dev` (once a day, proposed) so that the acceptance PR does not end up in conflict.
+
+## 3. Roles and specializations
+
+| Role | What it does | Input | Output | Cannot |
+|---|---|---|---|---|
+| Researcher | Audits the PRD, specification and mockups, cross-checks them, explores the stack | Input documents | Audit report, list of contradictions and questions | Write code or tickets |
+| Architect-planner | Data model, contracts, splitting the epic into tickets with dependencies and area labels | Audit report, documents | Plan as data (tickets with dependencies and area labels), Gherkin scenarios, contracts, invariants | Write product code or write to beads |
+| Plan reviewer | Checks the plan for completeness, ticket size, dependency cycles, scenario coverage | Plan | Remarks or approval | Edit the plan itself |
+| QA | Writes e2e tests from scenarios before code; at the epic gate tests the assembled product in a browser | Scenarios, contracts, the running stand | E2e tests, report, bugs as data (reproduction steps, severity, evidence) | Edit product code or scenarios, write to beads |
+| Executor | Writes the code and unit tests of one ticket | Ticket, scenarios, rules, pitfalls | Ticket branch and report | Edit scenarios, e2e, rules, other repositories |
+| Verifier | Independently checks a ticket: criteria, tests, diff | Ticket and diff, without the executor's conversation | Verdict with a reason code | Edit code |
+| Analysis agent | Finds recurring failure reasons, creates pitfalls, prepares rule PRs | Event journal | Pitfalls, PRs to the platform repository | Weaken checks |
+
+No agent has access to beads. The planner's plan, QA's bugs and the executor's `found_issues` come back as data in the role result, and the orchestrator, the only writer, records them as tickets.
+
+There is one executor; specializations are data. The ticket's area label selects the set of skills, rules and allowed paths:
+
+| Specialization | Area | Special right |
+|---|---|---|
+| `frontend` | UI, client code | |
+| `backend` | API, business logic, worker | |
+| `database` | Schema, migrations, invariants | The only one that changes the database schema |
+| `infra` | CI, compose, configuration | |
+
+A role is described by a file in the platform repository and contains nothing provider-specific:
+
+```yaml
+# roles/executor.yaml
+id: executor
+goal: Implement one ticket so that it passes the ticket gate
+inputs: [ticket, scenarios, contract, pitfalls]
+output_schema: schemas/executor-result.json
+tools: [shell, git, files]
+write_scope: ticket_branch_only
+forbidden_paths: ["features/**", "e2e/**", ".forge/**"]
+model_tier: standard        # the adapter maps this to a provider model
+limits: { minutes: 60, attempts: 3 }   # proposed
+specializations:
+  frontend: { skills: [react, nextjs, a11y], paths: ["apps/web/**"] }
+  backend:  { skills: [nestjs, api-contract], paths: ["apps/api/**"] }
+  database: { skills: [migrations, invariants], paths: ["**/migrations/**"] }
+  infra:    { skills: [ci, compose], paths: [".github/**", "**/docker-compose*.yml", "**/Dockerfile"] }
+```
+
+Model tiers by role (proposed): `strong` for the architect-planner, plan reviewer, verifier and analysis agent; `standard` for the executor, QA and researcher; `cheap` is reserved for mechanical steps such as summarising logs.
+
+## 4. Skills, rules and pitfalls
+
+Agent knowledge lives in four layers (FR-32). A lower layer can only add requirements to an upper one, not cancel them.
+
+| Layer | Where | Examples | How it changes |
+|---|---|---|---|
+| Platform (core) | Platform repository, `rules/core/` | How to write a report, the ban on weakening tests, working with git | Slow loop: PR, reference tasks, human |
+| Stack | Platform repository, `rules/stacks/<stack>/` and `skills/` | React, NestJS and migration skills | Slow loop |
+| Project | Service repository `pitfalls/`, and the root `AGENTS.md` of each code repository | "Modul Steel" pitfalls | Fast loop: the analysis agent, by itself, during the run |
+| Module | Nested `AGENTS.md` in a module folder of a code repository | Rules of one module, for example the orders module | As the project layer |
+
+A skill is a folder with a `SKILL.md` file (a header with a name and a condition of use, the instruction below) and scripts if needed. The format of existing Claude Code skills is taken as the basis, but the source is kept neutral and the adapter lays it out the way the provider expects. This is an assumption and should be confirmed.
+
+Pitfall format:
+
+```yaml
+# pitfalls/PF-0012.md (front matter)
+id: PF-0012
+area: backend
+reason_code: TEST_FLAKY_TIME
+seen_in: [bd-141, bd-163]
+rule: In tests, time comes only from the injected clock, never from Date.now()
+check: null            # name of the automated check once it exists
+status: unreviewed     # unreviewed | approved | rejected | promoted
+created: 2026-12-20
+```
+
+Two improvement loops:
+
+- **Fast.** If the same failure reason repeats 2 times in one area (proposed), the analysis agent creates a project pitfall. It takes effect immediately and without approval because it can only add a requirement. The executor receives the pitfalls of its area at the start of every ticket.
+- **Slow.** After a run the analysis agent proposes edits to rules, skills and checks as a PR to the platform repository. The PR is compared on the reference tasks before and after, and a human accepts it. There are no reference tasks before stage A, so the slow loop is off and only signals are collected.
+
+Reminders about manual pitfall review. Forge creates a Linear issue for the responsible person in three cases: after every run, once a week while unreviewed pitfalls exist, and immediately when there are 10 unreviewed ones (numbers proposed). A pitfall unreviewed for more than 30 days is highlighted in the summary. The human sets one of three outcomes: approve, reject, promote to stack rules. A pitfall that does not reduce repeats must become an automated check or be rewritten.
+
+## 5. Ticket workflow
+
+Only the orchestrator changes a ticket's status. An agent returns a result, and the orchestrator decides the transition.
+
+```mermaid
+stateDiagram-v2
+  [*] --> New
+  New --> Ready: dependencies closed, e2e of the feature exist
+  Ready --> InProgress: scheduler assigns executor
+  InProgress --> InReview: ticket gate green
+  InProgress --> Returned: ticket gate red
+  InProgress --> Ready: lease expired (agent crash)
+  InReview --> MergeQueue: verifier accepts
+  InReview --> Returned: verifier rejects
+  Returned --> InProgress: next attempt
+  Returned --> Blocked: 3 attempts used or budget x2
+  MergeQueue --> Closed: rebased, gate green, squash merged
+  MergeQueue --> Returned: conflict or red after rebase
+  Blocked --> Ready: replanned or human answered
+  Closed --> [*]
+```
+
+| Status | Meaning | Exit |
+|---|---|---|
+| New | Created by the orchestrator from the planner's plan, dependencies not closed yet | Becomes Ready automatically |
+| Ready | Can be taken; the scheduler picks it by priority and conflicts | Assigned to an executor with an account from the pool |
+| In progress | An executor works in the `ticket/<id>` branch | Ticket gate |
+| In review | The verifier checks with a clean context | Verdict |
+| Merge queue | Waiting for rebase and repeat check | Squash merge into the epic branch |
+| Closed | DoD confirmed, cost total written to beads | |
+| Returned | Came back with a reason code; the attempt counter is incremented | Next attempt or Blocked |
+| Blocked | Waiting for replanning or for a human answer in Linear | Ready |
+
+Handling of a blocked ticket: first the architect-planner tries to replan it (split it, change the approach, add a missing dependency). Only if that does not help does the question go to a human. Tickets that depend on a blocked one wait; the rest of the epic continues.
+
+Statuses in beads. New and Ready are both `open`; Ready is not stored but computed by `bd ready` (no open blockers). In progress is `in_progress`, Blocked is the built-in `blocked`, Closed is `closed`. In review, Merge queue and Returned are custom statuses (`in_review`, `merge_queue`, `returned`) of the `wip` category, which keeps them out of the ready list. The orchestrator claims every ticket under its own single actor name, because beads lets only the claiming actor close a ticket; the executor's identity and account go into the ticket metadata and the event journal.
+
+A crashed agent is handled with the beads lease, not with a mechanism of our own. A claim carries a lease (5 minutes by default). The orchestrator refreshes it with `bd heartbeat` while the agent's container is alive and reporting progress. When the lease goes stale, `bd reclaim` returns the ticket to Ready; the orchestrator kills the container and keeps the branch. A crash does not increment the attempt counter, but crashes are counted separately: after 3 crashes in a row (proposed) the ticket goes to Blocked with the reason code `AGENT_CRASH`, so a ticket that keeps killing its agent cannot loop forever.
+
+## 6. Gates
+
+| # | Gate | Checks | Who decides | On failure |
+|---|---|---|---|---|
+| 1 | Input | Completeness of input per the specification table, consistency of the PRD and the specification, mockups cover the screens | Researcher, then the orchestrator by the checklist | Questions to Linear with tags; the run does not start |
+| 2 | Plan | Every requirement is covered by a scenario, every scenario by tickets; no dependency cycles; ticket size within the limit; data model and invariants are present | Plan reviewer, then a human | Back to the planner with remarks |
+| 3 | Scaffold | Every profile command runs and passes; one end-to-end test is green; CI is green | Orchestrator | Scaffold tickets are returned |
+| 4 | E2e before code | Each scenario of the feature has a test; the tests fail before implementation for the expected reason | Orchestrator | Feature tickets do not start |
+| 5 | Ticket | Build, types, lint, format, unit tests, coverage, mutation on changed lines, secret scan, no weakened tests, changes within allowed paths | Orchestrator, automatically | Returned with a reason code |
+| 6 | Verification | Diff against acceptance criteria, rules and pitfalls; related e2e scenarios pass | Verifier | Returned; 3 failures lead to escalation |
+| 7 | Merge | Rebase onto the fresh epic branch, gate 5 and the related e2e scenarios again (DoD items 2-6), squash merge, epic branch green | Orchestrator | Returned; a red epic branch triggers a revert |
+| 8 | Epic | Full e2e regression on the manifest commit set, database invariants, migrations up and down, full mutation run, exploratory QA in a browser, product starts with one command | Orchestrator and QA | Bugs filed as tickets, the epic goes back to work |
+| 9 | Acceptance | The set of linked PRs and the run report | Human | Remarks become tickets |
+| 10 | Release | Release branch, merge into `main`, tag | Human | Outside V1 |
+
+A gate result is always a machine-readable record: gate, verdict, reason code, link to the evidence (log, test report). Reason codes form a closed dictionary in the platform repository, for example `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL`, `E2E_FAIL`, `COVERAGE_LOW`, `MUTATION_LOW`, `TEST_WEAKENED`, `OUT_OF_SCOPE_PATH`, `CONTRACT_BREAK`, `INVARIANT_VIOLATION`, `MIGRATION_FAIL`, `SECRET_FOUND`, `CRITERIA_NOT_MET`, `MERGE_CONFLICT`, `BUDGET_EXCEEDED`, `SPEC_CONTRADICTION`, `AGENT_CRASH`, `LIMIT_HIT`. A new code is added through the slow loop.
+
+## 7. Quality
+
+### 7.1 Gherkin scenarios
+
+- Scenarios live in `features/<epic>/*.feature` in the service repository. Each has an identifier tag such as `@SC-0142` and a tag of the requirement it covers.
+- The planner writes them; a human approves them together with the plan. After approval the file is read-only for executors and QA. A change is possible only through a question to a human.
+- An e2e test refers to the scenario ID in its title. The orchestrator checks the mapping "scenario to test" mechanically.
+- Cucumber is optional. By default the tests are ordinary tests of the stack's e2e framework (Playwright for the web profile) with the scenario ID in the name.
+
+```gherkin
+@SC-0142 @REQ-3.4
+Scenario: A manager cannot approve their own order
+  Given a manager who created order 1001
+  When the manager tries to approve order 1001
+  Then the response is 403
+  And the order status remains "draft"
+```
+
+### 7.2 QA in a real browser
+
+At the epic gate QA starts the product from the shared compose and walks through it in a real browser (Playwright, headed mode in a container), recording every network request and the console (HAR file plus console log, attached to the report).
+
+Automated checks over the recording:
+
+- No unexpected 4xx and 5xx responses. An expected error must be declared in the scenario.
+- Response bodies match the OpenAPI contract.
+- No duplicate requests for a single user action.
+- Permissions are enforced on the backend: the same request under another role is rejected.
+- No secrets or tokens in URLs and bodies beyond the authorization header.
+- No errors in the console.
+
+Exploratory part: QA goes beyond the scenarios (empty states, long values, double clicks, back navigation, another role) within a time budget (30 minutes per feature, proposed). Each bug becomes a beads ticket with reproduction steps, severity and the HAR fragment. High-severity bugs block acceptance.
+
+The way to "touch" the product is defined by the project profile: `browser` for the web, `http` for a pure API, `simulator` for mobile (after V1).
+
+### 7.3 Mutation tests
+
+- On a ticket: mutation run on changed lines only, threshold 70% killed (proposed). Surviving mutants are returned to the executor as a list.
+- On the epic: full run, threshold 70% (proposed), executed at night or in idle time because it is expensive.
+- The tool is set by the profile (Stryker for TypeScript). Excluded paths (generated code, migrations, configuration) are listed in the profile and cannot be changed by the executor.
+
+### 7.4 Database invariants
+
+```yaml
+# data-model/invariants.yaml
+- id: INV-007
+  text: Order total equals the sum of its lines
+  enforced_by: check_query        # db_constraint | check_query
+  query: |
+    SELECT o.id FROM orders o
+    JOIN order_lines l ON l.order_id = o.id
+    GROUP BY o.id, o.total HAVING o.total <> SUM(l.amount)
+  expect: empty
+```
+
+- Whatever can be expressed as a constraint (NOT NULL, UNIQUE, FK, CHECK) is enforced in the database. The rest are check queries that must return nothing.
+- Check queries run after every e2e scenario and in the full regression.
+- Migrations are verified three ways: on an empty database, on a database of the previous version filled with data, and by rollback.
+- Only the `database` specialization changes the schema, and such tickets go strictly one at a time.
+- A change of the data model or of an invariant is a "stop and ask" case.
+
+## 8. Autonomy boundaries
+
+Defaults live in the platform layer (`autonomy.yaml`); a project can override them.
+
+| Decides alone | Does and flags in the report | Stops and asks a human |
+|---|---|---|
+| Internal code structure, naming, refactoring within the ticket | Adding a dependency with a permissive license | Changing the data model or an invariant |
+| Choice of a library from the stack's allowed list | A non-breaking contract extension (new optional field) | A breaking API contract change |
+| Order of tickets and parallelism | Going outside the declared modules of a ticket | Editing a Gherkin scenario or weakening a test |
+| Retrying, replanning a ticket, splitting it | An assumption where the specification is silent on a minor detail | A contradiction that affects business logic, permissions or money |
+| Creating a project pitfall | Reverting a ticket that turned the epic branch red | Paid services, new secrets, new external integrations |
+| | | Exceeding the epic budget |
+| | | Anything irreversible: deleting data, force push, changing repository settings |
+
+Questions are batched: blocked tickets wait, the rest of the run continues, and the batch is published with the daily summary or earlier when 5 questions have accumulated (proposed). Only a question that stops the whole run is sent at once.
+
+## 9. Linear integration
+
+- **Start.** A feature moved to the status "ready for development" starts the intake. The status names are configured in `product.yaml` (to be provided by Ivan).
+- **Statuses.** Forge moves the feature: ready for development, audit, plan awaiting approval, in progress, awaiting acceptance, done. Pausing and blocking are shown by a label, not a status.
+- **Plan approval.** A comment with a link to the plan; approval is a status change or a reply by the responsible person.
+- **Daily summary.** One comment per day in the feature: progress (closed and total), spend and budget share, efficiency metrics against the previous day, blocked tickets, open questions, new pitfalls.
+- **Questions.** A sub-issue of the feature for each batch, with each question tagged with the responsible person from `owners.yaml`. A reply in Linear unblocks the tickets; the orchestrator reads replies by webhook or polling.
+- **Commands.** `/forge pause`, `/forge resume`, `/forge report` in a feature comment. Commands are accepted only from people listed in `owners.yaml`.
+- **Run report.** A document attached to the feature and saved to `reports/` in the service repository.
+- **Pitfall review.** A separate issue with the list of unreviewed pitfalls, assigned to the responsible person.
+
+```yaml
+# owners.yaml
+default: ivan                 # assumption until the map is provided
+areas:
+  1c-integration: <linear user>
+  client-communication: <linear user>
+  business-logic: <linear user>
+  design: <linear user>
+  infrastructure: <linear user>
+commanders: [ivan]
+```
+
+## 10. Cost tracking and efficiency
+
+The orchestrator, not the agent, writes the journal, so an agent cannot distort its own costs. Storage: SQLite in the data folder (`forge.db`).
+
+```sql
+CREATE TABLE agent_calls (
+  id            INTEGER PRIMARY KEY,
+  run_id        TEXT NOT NULL,
+  epic_id       TEXT NOT NULL,
+  ticket_id     TEXT,              -- null for planning and analysis
+  repo          TEXT,
+  role          TEXT NOT NULL,
+  specialization TEXT,
+  model         TEXT NOT NULL,
+  account_id    TEXT NOT NULL,
+  attempt       INTEGER NOT NULL,
+  started_at    TEXT NOT NULL,
+  duration_s    INTEGER NOT NULL,
+  tokens_in     INTEGER,
+  tokens_out    INTEGER,
+  tokens_cache  INTEGER,
+  api_price_usd REAL,              -- notional, at API rates
+  outcome       TEXT NOT NULL,     -- ok | fail | crash | limit
+  reason_code   TEXT               -- from the closed dictionary
+);
+CREATE TABLE gate_results (
+  id INTEGER PRIMARY KEY, run_id TEXT, ticket_id TEXT, gate INTEGER,
+  verdict TEXT, reason_code TEXT, evidence_path TEXT, at TEXT
+);
+```
+
+Ticket status changes are not duplicated in `forge.db`. They come from the beads events journal (`events-journal` enabled in the tracker config), which records every ticket mutation with a sequence number, a timestamp and the actor. The orchestrator reads it with `bd events tail` to compute time in statuses, and exports it with the cost extract after the run. The journal's default retention is 7 days or 100k rows, which covers a 96-hour run.
+
+Token counts per call are taken from the agent's own usage output (to verify on a subscription). The share of the subscription limit is estimated from tokens against the observed window size, because the remaining limit may not be readable in advance (to verify).
+
+Where the totals go: the ticket total into the beads ticket on closing; the epic total into the daily summary and the run report in Linear; a CSV extract into `reports/` after the run.
+
+Budgets: per ticket (60 minutes and a token ceiling by role, proposed) and per epic. At 80% of the epic budget a warning is sent; at 100% the run pauses and asks.
+
+| Metric | Formula | Why |
+|---|---|---|
+| First-pass rate | Tickets closed on attempt 1 / closed tickets | The main indicator of plan and rule quality |
+| Waste share | Tokens of failed attempts / all tokens | How much is spent for nothing |
+| Expensive tickets | Tickets costing more than 3 times the median of their area (proposed) | Candidates for analysis |
+| Failures by gate and reason | Count grouped by gate and reason code | Where the pipeline loses |
+| Time in statuses | Median time per status | Queue and review bottlenecks |
+| QA bugs per feature | Bugs filed at the epic gate | What the ticket-level checks miss |
+| Questions to people | Count per run | Level of autonomy |
+| Repeat rate | Failures with a reason that already has a pitfall / all failures | Whether pitfalls work |
+
+A deterioration of the first-pass rate or the waste share by more than 10 percentage points against the previous day (proposed) starts an unscheduled analysis.
+
+## 11. Formats and contracts
+
+### 11.1 Project profile
+
+```yaml
+# product.yaml (service repository)
+forge_version: 1.0.3
+linear: { team: <id>, statuses: { ready: "...", audit: "...", plan_approval: "...",
+                                  in_progress: "...", acceptance: "...", done: "..." } }
+repos:
+  - id: web
+    url: git@github.com:org/product-web.git
+    areas: [frontend]
+    commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
+                test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
+  - id: api
+    url: git@github.com:org/product-api.git
+    areas: [backend, database]
+    commands: { install: "pnpm i", build: "pnpm build", test: "pnpm test", migrate: "pnpm migrate" }
+e2e: { up: "docker compose up -d", run: "pnpm e2e", probe: browser }
+thresholds: { coverage: 80, mutation: 70 }        # proposed
+budgets: { ticket_minutes: 60, epic_tokens: null }  # proposed
+```
+
+### 11.2 Provider adapter interface
+
+```ts
+interface ProviderAdapter {
+  // Builds provider-specific files (CLAUDE.md, skills) from neutral rules in the workdir.
+  prepare(workdir: string, role: RoleSpec, context: ContextBundle): Promise<void>;
+  // Runs one agent session to completion or timeout.
+  run(req: {
+    workdir: string; role: RoleSpec; task: string;
+    modelTier: "strong" | "standard" | "cheap";
+    account: AccountHandle; timeoutMs: number;
+  }): Promise<AgentResult>;
+  // Reports what is known about the account's limit state.
+  limitState(account: AccountHandle): Promise<{ available: boolean; resetsAt?: string }>;
+}
+
+interface AgentResult {
+  status: "done" | "failed" | "needs_human" | "limit" | "crash";
+  summary: string;
+  resultJson: unknown;          // validated against the role's output_schema
+  usage: { tokensIn?: number; tokensOut?: number; tokensCache?: number; durationS: number };
+  logPath: string;
+}
+```
+
+This is the only module that imports anything provider-specific. In V1 it launches Claude Code in headless mode inside the agent's container with the token of the assigned account.
+
+### 11.3 Role results
+
+```json
+// executor result
+{ "ticket": "bd-141", "branch": "ticket/bd-141", "commits": ["a1b2c3"],
+  "scenarios_touched": ["SC-0142"], "out_of_scope_paths": [],
+  "assumptions": ["Rounding to 2 decimals, the specification is silent"],
+  "questions": [{ "area": "business-logic", "text": "...", "blocking": false }],
+  "found_issues": [{ "title": "...", "area": "backend" }] }
+
+// verifier verdict
+{ "ticket": "bd-141", "verdict": "rejected", "reason_code": "CRITERIA_NOT_MET",
+  "findings": [{ "scenario": "SC-0142", "file": "src/orders/approve.ts", "note": "..." }] }
+```
+
+### 11.4 Ticket template in beads
+
+```
+Title:        Approve order endpoint
+Epic:         <Linear feature id>
+Repo:         api
+Area:         backend
+Depends on:   bd-120 (contract), bd-133
+Scenarios:    SC-0142, SC-0143
+Modules:      apps/api/src/orders/**
+Description:  what to do and why, links to the specification sections
+Done when:    scenarios pass; ticket DoD
+Budget:       60 min
+```
+
+## 12. Sandbox, security and build stages
+
+### 12.1 Sandbox
+
+- One container per agent with its worktree mounted, its own database and ports. No access to the Docker socket, to other worktrees or to the data folder.
+- Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
+- Git credentials: a token limited to the product repositories, with push allowed by branch protection only to `ticket/*`.
+- Product secrets come from an env file on the machine with 600 permissions and are passed to containers as environment variables. They never enter the agent's prompt, the logs or the reports. A secret scanner runs on every diff and on the data folder.
+- The provider token of an account is mounted only into the containers of agents assigned to that account.
+
+### 12.2 Manual checks before development
+
+| Check | Question | Affects |
+|---|---|---|
+| Beads | Does beads sync work in a separate repository with several concurrent writers? | Tracker layout, ticket claiming |
+| Limits | Can the remaining subscription limit be read in advance, and is token usage reported per call? | Scheduler, cost journal |
+| Headless login | Does token login work in a container without a browser, and how long does the token live? | Account pool, VPS readiness |
+| Terms | Do Anthropic's terms allow long automation on an organization subscription and several subscriptions? | The whole account pool approach |
+
+Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git remote):
+
+- Dolt is the only storage backend. There is no JSONL sync branch; state is pushed to the git remote as `refs/dolt/data`, plus the helper branch `__dolt_remote_info__`.
+- Inside one database a claim is atomic: of 8 simultaneous claims on one ticket exactly one succeeded, the rest were refused.
+- Across two clones it is not: both claims succeeded locally, and on sync the later write silently replaced the earlier one.
+- Decision: one beads database with a single writer, the orchestrator. Agents never write to beads or sync it.
+- Also checked and usable as is: plan import from a JSON graph (`bd create --graph`: epic, tickets, dependencies, labels, acceptance criteria, metadata), graph validation (`bd swarm validate`: cycles, waves, maximum parallelism), the ready list, custom statuses, ticket metadata for cost totals, the events journal, read-only mode, and `bd init --skip-agents --skip-hooks` for a clean service repository.
+- Not used: the built-in Linear sync of beads. It mirrors tickets into Linear, which FR-7 forbids.
+
+### 12.3 Build stages
+
+| Stage | What is built | Result |
+|---|---|---|
+| 0 | The four manual checks | A go or a change of design for the scheduler and the pool |
+| 1 | Orchestrator skeleton: beads, one executor, ticket gate, event journal, restart recovery | One ticket goes from Ready to Closed by itself |
+| 2 | Verifier, merge queue, branch protection, parallel agents, account pool with a pause on limits | 10 tickets in parallel into an epic branch |
+| 3 | Researcher, planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
+| 4 | Linear: statuses, summaries, questions with tags, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
+| 5 | Several repositories, contracts, manifest, QA in a browser, mutation and invariant gates, fast pitfall loop | **Stage B run** (40-60 tickets, frontend and backend) |
+| 6 | Reference tasks from stage A, slow loop, pitfall reminders, hardening from stage B findings | **Stage C run** (100-150 tickets, 3-4 days) |
+
+Each build stage of Forge itself is developed by people with AI assistance in the usual way; Forge does not build itself in V1.
+
+Decisions of 2026-12-18:
+
+- The orchestrator is written in TypeScript and runs on Node 24 without a build step. Tests use the built-in test runner, the event journal uses the built-in SQLite module.
+- Runs use subscription accounts only. API keys stay supported by the account pool design (FR-14) but are not used until decided otherwise.
+
+## 13. Open questions
+
+- [ ] Confirm the skill format: existing Claude Code skills as the basis with a neutral source (section 4).
+- [ ] The responsibility map and the Linear status names (section 9). Ivan will send them.
+- [ ] Results of the four manual checks (section 12.2) and who performs them.
+- [ ] Agree all numbers marked "(proposed)", including the model tiers by role.
+- [ ] Transport for Linear replies: webhook (needs a public address) or polling (works locally). Polling is assumed for V1.
+- [ ] Which off-the-shelf UI over beads to use for viewing tickets.
+- [ ] The correct English spelling of the trial project's name (written here as "Modul Steel").
