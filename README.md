@@ -90,10 +90,16 @@ Current stage: **1**.
 
 ## Running
 
-Requires Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 and a logged-in Claude Code.
+Requires Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 and Docker. Tests need only these.
 
 ```
 npm install
 npm test
+```
+
+A real run also needs the sandbox image and a Claude subscription token. Create the token with `claude setup-token` and save it to `<data dir>/accounts/claude.token` with permissions 600.
+
+```
+npm run agent-image
 npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>
 ```

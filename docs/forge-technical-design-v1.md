@@ -430,6 +430,7 @@ Budget:       60 min
 ### 12.1 Sandbox
 
 - One container per agent with its worktree mounted, its own database and ports. No access to the Docker socket, to other worktrees or to the data folder.
+- Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
 - Git credentials: a token limited to the product repositories, with push allowed by branch protection only to `ticket/*`.
 - Product secrets come from an env file on the machine with 600 permissions and are passed to containers as environment variables. They never enter the agent's prompt, the logs or the reports. A secret scanner runs on every diff and on the data folder.

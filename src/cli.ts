@@ -5,6 +5,7 @@ import { claudeAdapter } from "./adapters/claude.ts";
 import { loadProfile, loadRole, loadSettings } from "./config.ts";
 import { openJournal } from "./journal.ts";
 import { createOrchestrator } from "./orchestrator.ts";
+import { dockerSandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
 import { gitWorkspace } from "./workspace.ts";
 
@@ -23,14 +24,20 @@ const serviceDir = resolve(values.service);
 const dataDir = resolve(values.data);
 await mkdir(dataDir, { recursive: true });
 
+const settings = await loadSettings();
+const sandbox = await dockerSandbox(settings.sandbox);
+// The subscription token lives in the data folder, which no container can see (design 12.1).
+const adapter = await claudeAdapter({ sandbox, tokenFile: join(dataDir, "accounts", "claude.token") });
+
 const journal = openJournal(join(dataDir, "forge.db"));
 const orchestrator = createOrchestrator({
   tracker: beadsTracker(serviceDir),
   journal,
-  adapter: claudeAdapter(),
+  adapter,
+  sandbox,
   workspace: gitWorkspace(dataDir, `epic/${values.epic}`),
   profile: await loadProfile(serviceDir),
-  settings: await loadSettings(),
+  settings,
   role: await loadRole("executor"),
   dataDir,
   epicId: values.epic,

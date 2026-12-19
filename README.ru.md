@@ -92,10 +92,16 @@ V1 обкатывается на проекте «Modul Steel» — ERP на Rea
 
 ## Запуск
 
-Нужны Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 и Claude Code с выполненным входом.
+Нужны Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 и Docker. Для тестов этого достаточно.
 
 ```
 npm install
 npm test
+```
+
+Для настоящего прогона нужны ещё образ песочницы и токен подписки Claude. Создайте токен командой `claude setup-token` и сохраните его в `<папка данных>/accounts/claude.token` с правами 600.
+
+```
+npm run agent-image
 npm run forge -- run --service <сервисный репозиторий> --data <папка данных> --epic <id эпика в beads>
 ```

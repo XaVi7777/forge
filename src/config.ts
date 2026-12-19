@@ -8,6 +8,7 @@ export type ModelTier = "strong" | "standard" | "cheap";
 export interface Settings {
   limits: { attempts: number; crashes: number; ticket_minutes: number };
   models: Record<ModelTier, string>;
+  sandbox: { image: string; memory: string; cpus: number };
   ticket_gate: { command: string; reason: string }[];
 }
 
