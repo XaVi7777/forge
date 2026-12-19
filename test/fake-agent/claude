@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fake Claude Code. Reports what it was given so tests can check the sandbox.
+case "$*" in
+  *HANG*) sleep 600 ;;
+  *BADTOKEN*) echo '{"is_error":true,"api_error_status":401,"result":"Failed to authenticate"}'; exit 1 ;;
+esac
+echo "made in the container" > made-by-agent.txt
+printf '{"is_error":false,"result":"token=%s key=%s args=%s","usage":{"input_tokens":1,"output_tokens":2},"total_cost_usd":0.01,"modelUsage":{"fake-model":{}}}\n' \
+  "${CLAUDE_CODE_OAUTH_TOKEN:-none}" "${ANTHROPIC_API_KEY:-none}" "$(echo "$*" | tr -d '"\\')"

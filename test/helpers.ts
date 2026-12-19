@@ -6,6 +6,7 @@ import { loadProfile, loadRole, loadSettings, type Settings } from "../src/confi
 import { execOk } from "../src/exec.ts";
 import { openJournal } from "../src/journal.ts";
 import { createOrchestrator } from "../src/orchestrator.ts";
+import { hostSandbox } from "../src/sandbox.ts";
 import { beadsTracker } from "../src/tracker.ts";
 import { gitWorkspace } from "../src/workspace.ts";
 
@@ -66,6 +67,7 @@ export async function fixture(tickets: PlanTicket[]) {
       tracker,
       journal,
       adapter,
+      sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, epicBranch),
       profile: await loadProfile(service),
       settings: { ...settings, limits: { ...settings.limits, ...limits } },

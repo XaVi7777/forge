@@ -4,6 +4,7 @@ import type { ProviderAdapter } from "./adapter.ts";
 import type { Profile, RepoProfile, RoleSpec, Settings } from "./config.ts";
 import { ticketGate } from "./gate.ts";
 import type { Journal } from "./journal.ts";
+import type { Sandbox } from "./sandbox.ts";
 import type { Ticket, Tracker } from "./tracker.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -11,6 +12,8 @@ export interface OrchestratorDeps {
   tracker: Tracker;
   journal: Journal;
   adapter: ProviderAdapter;
+  /** Where the gate commands run. */
+  sandbox: Sandbox;
   workspace: Workspace;
   profile: Profile;
   settings: Settings;
@@ -37,7 +40,7 @@ export interface RunSummary {
  * tracker, git and the journal, so a new process continues where the old one stopped (FR-2, FR-3).
  */
 export function createOrchestrator(deps: OrchestratorDeps) {
-  const { tracker, journal, adapter, workspace, profile, settings, role, dataDir, epicId, runId } = deps;
+  const { tracker, journal, adapter, sandbox, workspace, profile, settings, role, dataDir, epicId, runId } = deps;
   const log = deps.log ?? (() => {});
   const timeoutMs = (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000;
 
@@ -154,7 +157,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
 
     const gate = await ticketGate(
-      workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}.log`), timeoutMs,
+      sandbox, workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}.log`), timeoutMs,
     );
     journal.gateResult({
       run_id: runId, ticket_id: id, gate: 5, verdict: gate.verdict, reason_code: gate.reasonCode,

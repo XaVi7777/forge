@@ -2,16 +2,17 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3). The orchestrator skeleton works: one executor at a time, ticket gate, squash merge, event journal, restart recovery. No verifier, merge queue, containers or Linear yet. Update this file when that changes.
+State: build stage 1 (design 12.3). The orchestrator skeleton works: one executor at a time, ticket gate, squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container (design 12.1); the network allowlist is not built yet. No verifier, merge queue or Linear yet. Update this file when that changes.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
 ## Layout
 
-- `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/journal.ts` (SQLite).
+- `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker).
 - `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
 - `config/settings.yaml` — limits, model tiers, gate steps. `roles/*.yaml` — roles as data.
-- `test/` — integration tests on real beads and git with a scripted agent.
+- `docker/agent/` — the sandbox image (`npm run agent-image`).
+- `test/` — integration tests on real beads, git and Docker with a scripted agent.
 
 ## Source of truth
 
@@ -107,6 +108,7 @@ Git flow, the same model Forge applies to products (design section 2):
 - `npm install` — dependencies.
 - `npm run typecheck` — types.
 - `npm test` — all tests (about 2 minutes; each test creates a real beads database). One file: `node --test test/<name>.test.ts`.
-- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor.
+- `npm run agent-image` — builds the sandbox image; needed before a real run and after changing `docker/agent/`.
+- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs the subscription token in `<data dir>/accounts/claude.token` (permissions 600).
 
 Run typecheck and tests before reporting a task as done. No linter is configured yet. CI (`.github/workflows/ci.yml`) runs the same two commands on every pull request into `dev` and `main`; a red check blocks the merge.

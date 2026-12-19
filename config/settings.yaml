@@ -11,6 +11,13 @@ models:
   standard: sonnet
   cheap: haiku
 
+# The container agents and gate commands run in (design 12.1).
+# The image is built from docker/agent by `npm run agent-image`; keep the tag in step with package.json.
+sandbox:
+  image: forge-agent:1
+  memory: 4g           # proposed
+  cpus: 2              # proposed
+
 # Ticket gate: profile commands in order, with the reason code of a failure.
 # A command missing from the project profile is skipped.
 ticket_gate:

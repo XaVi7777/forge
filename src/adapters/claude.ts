@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { exec } from "../exec.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../adapter.ts";
+import type { Sandbox } from "../sandbox.ts";
 
 /** Neutral role tools -> Claude Code tools. */
 const TOOLS: Record<string, string[]> = {
@@ -10,22 +10,32 @@ const TOOLS: Record<string, string[]> = {
   git: ["Bash"],
 };
 
-/** Runs Claude Code in headless mode on the subscription of the logged-in account. */
-export function claudeAdapter(): ProviderAdapter {
+export interface ClaudeAdapterOptions {
+  sandbox: Sandbox;
+  /** File with the subscription token from `claude setup-token`, permissions 600. */
+  tokenFile: string;
+}
+
+/**
+ * Runs Claude Code in headless mode inside the sandbox, on a subscription.
+ * The token is the only credential the agent gets, so an API key on the host
+ * can never override the subscription (FR-17).
+ */
+export async function claudeAdapter(opts: ClaudeAdapterOptions): Promise<ProviderAdapter> {
+  const info = await stat(opts.tokenFile).catch(() => null);
+  if (!info) throw new Error(`Token file ${opts.tokenFile} not found. Create it with: claude setup-token`);
+  if (info.mode & 0o077) throw new Error(`Token file ${opts.tokenFile} must have permissions 600`);
+  const token = (await readFile(opts.tokenFile, "utf8")).trim();
+
   return {
     async run(req: AgentRequest): Promise<AgentResult> {
       const tools = [...new Set(req.role.tools.flatMap((t) => TOOLS[t] ?? []))];
-      // FR-17: an API key in the environment would silently override the subscription.
-      const env = { ...process.env };
-      delete env.ANTHROPIC_API_KEY;
-      delete env.ANTHROPIC_AUTH_TOKEN;
-
       const started = Date.now();
-      const r = await exec(
-        "claude",
-        ["-p", req.task, "--output-format", "json", "--model", req.model,
+      const r = await opts.sandbox.run(
+        req.workdir,
+        ["claude", "-p", req.task, "--output-format", "json", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(",")],
-        { cwd: req.workdir, env, timeoutMs: req.timeoutMs },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });
@@ -51,7 +61,9 @@ export function claudeAdapter(): ProviderAdapter {
       const model = Object.keys(out.modelUsage ?? {})[0] ?? req.model;
       const summary = String(out.result ?? "");
       if (out.is_error) {
-        const limit = out.api_error_status === 429 || /usage limit|rate limit/i.test(summary);
+        // A rejected token is treated like a limit: the account cannot serve calls,
+        // so the run stops instead of spending the ticket's attempts.
+        const limit = [401, 403, 429].includes(out.api_error_status) || /usage limit|rate limit/i.test(summary);
         return { ...base, model, status: limit ? "limit" : "failed", summary, usage };
       }
       return { ...base, model, status: "done", summary, usage };
