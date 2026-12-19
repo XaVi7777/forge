@@ -1,0 +1,21 @@
+# Platform defaults. Numbers here are proposals (spec section 6) and change without code edits.
+
+limits:
+  attempts: 3          # failed attempts before a ticket is blocked (FR-23)
+  crashes: 3           # agent crashes in a row before a ticket is blocked
+  ticket_minutes: 60   # time budget of one attempt; a project profile can override it
+
+# Model tier -> provider model. The only place that names models (FR-13).
+models:
+  strong: opus
+  standard: sonnet
+  cheap: haiku
+
+# Ticket gate: profile commands in order, with the reason code of a failure.
+# A command missing from the project profile is skipped.
+ticket_gate:
+  - { command: install, reason: BUILD_FAIL }
+  - { command: build, reason: BUILD_FAIL }
+  - { command: typecheck, reason: TYPE_ERROR }
+  - { command: lint, reason: LINT }
+  - { command: test, reason: UNIT_FAIL }
