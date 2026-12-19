@@ -39,6 +39,7 @@ const orchestrator = createOrchestrator({
   profile: await loadProfile(serviceDir),
   settings,
   role: await loadRole("executor"),
+  verifier: await loadRole("verifier"),
   dataDir,
   epicId: values.epic,
   runId: `run-${new Date().toISOString()}`,
