@@ -3,6 +3,7 @@ import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { claudeAdapter } from "../src/adapters/claude.ts";
 import type { AccountHandle } from "../src/adapter.ts";
 import type { RoleSpec } from "../src/config.ts";
@@ -260,4 +261,41 @@ test("an idle proxy of another allowlist is removed", async () => {
   await dockerSandbox(LIMITS);
   assert.deepEqual(await proxies(OTHER_ALLOW), []);
   assert.notEqual((await exec("docker", ["network", "inspect", stale])).code, 0, "its network is removed too");
+});
+
+test("containers left by a dead orchestrator of the data folder are removed on start; the proxy and other data folders are untouched", async () => {
+  const [mine, theirs] = [await tempDir(), await tempDir()];
+  const containers = async (dataDir: string) =>
+    (await execOk("docker", ["ps", "-q", "--filter", `label=forge.data=${dataDir}`])).split("\n").filter(Boolean);
+  const started = async (dataDir: string) => {
+    for (let i = 0; i < 100 && (await containers(dataDir)).length === 0; i++) await sleep(100);
+    return containers(dataDir);
+  };
+
+  // The agents of two orchestrators, each on its own data folder; then the first orchestrator dies.
+  const dead = await dockerSandbox(LIMITS, { dataDir: mine });
+  const neighbour = await dockerSandbox(LIMITS, { dataDir: theirs });
+  const workdir = await tempDir();
+  const leftover = dead.run(workdir, ["sleep", "600"], { timeoutMs: 120_000 });
+  const foreign = neighbour.run(await tempDir(), ["sleep", "600"], { timeoutMs: 120_000 });
+  try {
+    assert.equal((await started(mine)).length, 1);
+    const [other] = await started(theirs);
+    assert.ok(other);
+    const [proxy] = await proxies(ALLOWED);
+    assert.ok(proxy);
+
+    const fresh = await dockerSandbox(LIMITS, { dataDir: mine });
+
+    assert.deepEqual(await containers(mine), [], "nothing of the dead orchestrator keeps writing to its worktrees");
+    assert.deepEqual(await containers(theirs), [other]);
+    assert.deepEqual(await proxies(ALLOWED), [proxy]);
+    assert.equal((await execOk("docker", ["inspect", "--format", "{{.State.Status}}", proxy])).trim(), "running");
+    assert.equal((await fresh.run(workdir, ["true"])).code, 0, "the new orchestrator works in the same worktree");
+  } finally {
+    await dockerSandbox(LIMITS, { dataDir: theirs });
+    await dockerSandbox(LIMITS, { dataDir: mine });
+    await Promise.all([leftover, foreign]);
+  }
+  assert.deepEqual(await containers(theirs), []);
 });

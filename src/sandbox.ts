@@ -31,6 +31,7 @@ export interface DockerSandboxConfig {
 
 const PROXY_PORT = 3128; // docker/proxy/proxy.cjs listens on it
 const PROXY_LABEL = "forge.proxy";
+const DATA_LABEL = "forge.data";
 
 /**
  * The network of the sandbox (design 12.1): a Docker network with no route out,
@@ -99,11 +100,21 @@ async function proxyNetwork(cfg: DockerSandboxConfig["network"]): Promise<{ name
  * One throwaway container per command: the worktree is mounted at /work, nothing
  * else from the host is, and the network is closed except for the allowed hosts.
  * Throws if Docker or the image is missing.
+ *
+ * With `owner`, every container carries the data folder of its orchestrator as a label, and the
+ * containers an earlier orchestrator of that folder left running are removed first, so that they
+ * stop writing into worktrees that are about to be reused (design section 5). The caller must be
+ * the only live orchestrator of the data folder (`lockDataDir`).
  */
-export async function dockerSandbox(cfg: DockerSandboxConfig): Promise<Sandbox> {
+export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir: string }): Promise<Sandbox> {
   const probe = await exec("docker", ["image", "inspect", "--format", "ok", cfg.image]);
   if (probe.code !== 0) {
     throw new Error(`Sandbox image ${cfg.image} is not available (${probe.stderr.trim()}). Build it with: npm run agent-image`);
+  }
+  const label = owner ? `${DATA_LABEL}=${owner.dataDir}` : undefined;
+  if (label) {
+    const left = (await exec("docker", ["ps", "--all", "--quiet", "--filter", `label=${label}`])).stdout.split("\n").filter(Boolean);
+    if (left.length > 0) await exec("docker", ["rm", "--force", ...left]);
   }
   const { uid, gid } = userInfo();
   const proxy = await proxyNetwork(cfg.network);
@@ -119,6 +130,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig): Promise<Sandbox> 
         "docker",
         [
           "run", "--rm", "--init", "--name", name,
+          ...(label ? ["--label", label] : []),
           "--network", proxy.name,
           ...proxyEnv.flatMap((e) => ["--env", e]),
           "--user", `${uid}:${gid}`,

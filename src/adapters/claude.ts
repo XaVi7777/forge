@@ -41,7 +41,6 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
   return {
     async run(req: AgentRequest): Promise<AgentResult> {
       const base = { model: req.model, logPath: req.logPath };
-      if (!req.account) return { ...base, status: "crash", summary: "no account assigned to the call", usage: { durationS: 0 } };
       let token: string;
       try {
         token = readToken(req.account);

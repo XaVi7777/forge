@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { AccountHandle, AgentResult, ProviderAdapter } from "./adapter.ts";
+import type { AccountHandle, AgentResult } from "./adapter.ts";
 
 const STATE_FILE = "state.json";
 
@@ -124,30 +124,5 @@ export function openAccountPool(opts: AccountPoolOptions): AccountPool {
     },
 
     accounts: () => handles.map(current),
-  };
-}
-
-/**
- * An adapter whose calls without an account get one from the pool and report back to it.
- * When no account can serve, the call is not made and the result is a limit.
- */
-export function pooled(adapter: ProviderAdapter, pool: AccountPool): ProviderAdapter {
-  return {
-    async run(req) {
-      if (req.account) return adapter.run(req);
-      const got = pool.acquire();
-      if (got.status !== "ok") {
-        const limit: AgentResult["limit"] = got.status === "paused"
-          ? { reason: "exhausted", resetsAt: got.until.toISOString() }
-          : { reason: "rejected" };
-        const summary = got.status === "paused"
-          ? `all accounts are paused until ${got.until.toISOString()}`
-          : `the tokens of all accounts were rejected: ${got.accounts.join(", ")}`;
-        return { status: "limit", limit, summary, model: req.model, usage: { durationS: 0 }, logPath: req.logPath };
-      }
-      const result = await adapter.run({ ...req, account: got.account });
-      pool.report(got.account, result);
-      return result;
-    },
   };
 }

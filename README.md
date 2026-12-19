@@ -6,7 +6,7 @@ Forge is a platform for autonomous software development. It takes a product's PR
 
 A human takes part at two points: approving the plan before the run and accepting the result after it.
 
-> **Status: early development.** The specification and the technical design are written. The orchestrator skeleton takes one ticket at a time from the queue to a merged commit; everything else is ahead. Forge is the working name.
+> **Status: early development.** The specification and the technical design are written. The orchestrator takes several tickets at a time from the queue through an executor, the ticket gate, a verifier and the merge queue to a merged commit; planning, Linear and the later gates are ahead. It has been tested with a scripted agent only, not yet with a real agent in the container. Forge is the working name.
 
 ## Why
 
@@ -86,7 +86,7 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B |
 | 6 | Reference tasks, rule improvement loop, hardening | Control run C |
 
-Current stage: **1**.
+Current stage: **2** (built, awaiting a run with a real agent).
 
 ## Running
 

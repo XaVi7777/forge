@@ -2,13 +2,13 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3) plus most of stage 2. The orchestrator works on several tickets at a time (`limits.parallel`): executor, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), merge queue (gate 7, without e2e scenarios), one commit per ticket, event journal, restart recovery through beads leases. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Accounts come from a pool that remembers limits and rejected tokens (design 11.2), but the orchestrator still stops on a limit instead of waiting for the reset. No branch protection, scheduler ceilings (FR-10, FR-11), stopping of containers left by a dead orchestrator, or Linear yet. Update this file when that changes.
+State: build stage 1 (design 12.3) plus most of stage 2. The orchestrator works on several tickets at a time (`limits.parallel`): executor, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), merge queue (gate 7, without e2e scenarios), one commit per ticket, event journal, restart recovery through beads leases. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Every agent call runs on an account from a pool that remembers limits and rejected tokens (design 11.2); when all accounts are paused the run waits for the reset and resumes by itself (design section 5). A data folder has one orchestrator at a time (a lock), and it removes the containers a dead predecessor left. No branch protection, scheduler ceilings (FR-10, FR-11) or Linear yet. Update this file when that changes.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
 ## Layout
 
-- `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/verifier.ts` (verdict), `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker).
+- `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/verifier.ts` (verdict), `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker), `src/lock.ts` (one orchestrator per data folder).
 - `src/accounts.ts` — the account pool. `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
 - `config/settings.yaml` — limits, account pool pause, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `schemas/` — role result schemas.
 - `docker/agent/` — the sandbox image (`npm run agent-image`). `docker/proxy/` — the allowlist proxy of the sandbox network.

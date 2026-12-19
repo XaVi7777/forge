@@ -18,7 +18,7 @@ export interface AgentRequest {
   /** Provider model for the tier, from settings. */
   model: string;
   /** The account that serves the call, from the pool (`src/accounts.ts`). */
-  account?: AccountHandle;
+  account: AccountHandle;
   timeoutMs: number;
   /** Where the adapter saves the raw agent output. */
   logPath: string;
