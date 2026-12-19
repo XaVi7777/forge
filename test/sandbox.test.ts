@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { claudeAdapter } from "../src/adapters/claude.ts";
+import type { AccountHandle } from "../src/adapter.ts";
 import type { RoleSpec } from "../src/config.ts";
 import { exec, execOk } from "../src/exec.ts";
 import { ticketGate } from "../src/gate.ts";
@@ -19,15 +20,16 @@ async function tempDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), "forge-sandbox-"));
 }
 
-async function tokenFile(mode = 0o600): Promise<string> {
-  const path = join(await tempDir(), "claude.token");
-  await writeFile(path, "test-token\n");
-  await chmod(path, mode);
-  return path;
+/** An account with its own token file; the token is `<id>-token`. */
+async function account(id = "test", mode = 0o600): Promise<AccountHandle> {
+  const tokenFile = join(await tempDir(), `${id}.token`);
+  await writeFile(tokenFile, `${id}-token\n`);
+  await chmod(tokenFile, mode);
+  return { id, tokenFile };
 }
 
-function request(workdir: string, task: string, timeoutMs = 60_000) {
-  return { workdir, role: ROLE, task, modelTier: "standard" as const, model: "sonnet", timeoutMs, logPath: join(workdir, "..", `${Date.now()}.log`) };
+async function request(workdir: string, task: string, timeoutMs = 60_000) {
+  return { workdir, role: ROLE, task, modelTier: "standard" as const, model: "sonnet", account: await account(), timeoutMs, logPath: join(workdir, "..", `${Date.now()}.log`) };
 }
 
 /** Names of the proxy containers that serve exactly this allowlist. */
@@ -68,8 +70,8 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   await writeFile(join(root, "outside.txt"), "host only");
 
   const sandbox = await dockerSandbox(LIMITS);
-  const adapter = await claudeAdapter({ sandbox, tokenFile: await tokenFile() });
-  const result = await adapter.run(request(workdir, "do the ticket"));
+  const adapter = claudeAdapter({ sandbox });
+  const result = await adapter.run(await request(workdir, "do the ticket"));
 
   assert.equal(result.status, "done");
   assert.match(result.summary, /token=test-token /);
@@ -84,10 +86,26 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   assert.doesNotMatch(probe.stdout, /outside\.txt|docker\.sock/);
 });
 
+test("a role without a writing tool gets the worktree read-only", async () => {
+  const workdir = await tempDir();
+  await writeFile(join(workdir, "code.txt"), "the diff");
+  const sandbox = await dockerSandbox(LIMITS);
+  const adapter = claudeAdapter({ sandbox });
+  const result = await adapter.run({ ...(await request(workdir, "judge the ticket")), role: { ...ROLE, id: "verifier", tools: ["read"] } });
+
+  assert.equal(result.status, "done", "the agent itself still runs");
+  await assert.rejects(readFile(join(workdir, "made-by-agent.txt")), "the agent could not write into the worktree");
+
+  const probe = await sandbox.run(workdir, ["sh", "-c", "cat code.txt && echo changed > code.txt"], { readOnly: true });
+  assert.match(probe.stdout, /the diff/);
+  assert.notEqual(probe.code, 0);
+  assert.equal(await readFile(join(workdir, "code.txt"), "utf8"), "the diff");
+});
+
 test("a timed out agent is reported as failed and its container is removed", async () => {
   const workdir = await tempDir();
-  const adapter = await claudeAdapter({ sandbox: await dockerSandbox(LIMITS), tokenFile: await tokenFile() });
-  const result = await adapter.run(request(workdir, "HANG", 3_000));
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(workdir, "HANG", 3_000));
 
   assert.equal(result.status, "failed");
   assert.equal(result.summary, "timed out");
@@ -95,18 +113,54 @@ test("a timed out agent is reported as failed and its container is removed", asy
   assert.equal(left.trim(), "");
 });
 
-test("a rejected token stops the run like a limit, without using an attempt", async () => {
-  const adapter = await claudeAdapter({ sandbox: await dockerSandbox(LIMITS), tokenFile: await tokenFile() });
-  const result = await adapter.run(request(await tempDir(), "BADTOKEN"));
-  assert.equal(result.status, "limit");
+test("each call gets the token of its own account and no other", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const [first, second] = [await account("first"), await account("second")];
+  const workdir = await tempDir();
+  const viaFirst = await adapter.run({ ...(await request(workdir, "one")), account: first });
+  const viaSecond = await adapter.run({ ...(await request(workdir, "two")), account: second });
+
+  assert.match(viaFirst.summary, /token=first-token /);
+  assert.doesNotMatch(viaFirst.summary, /second-token/);
+  assert.match(viaSecond.summary, /token=second-token /);
+  assert.doesNotMatch(viaSecond.summary, /first-token|args=.*second-token/, "nor is the token in the arguments");
+});
+
+test("a rejected token is told apart from a limit: it needs a human", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(await tempDir(), "BADTOKEN"));
+  assert.equal(result.status, "limit", "no attempt of the ticket is spent");
+  assert.deepEqual(result.limit, { reason: "rejected" });
   assert.match(result.summary, /authenticate/);
 });
 
-test("a token file readable by others is refused", async () => {
-  await assert.rejects(
-    async () => claudeAdapter({ sandbox: await dockerSandbox(LIMITS), tokenFile: await tokenFile(0o644) }),
-    /600/,
-  );
+test("an exhausted limit carries the reset time when the provider reports one", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const withReset = await adapter.run(await request(await tempDir(), "LIMIT_WITH_RESET"));
+  assert.equal(withReset.status, "limit");
+  assert.deepEqual(withReset.limit, { reason: "exhausted", resetsAt: "2100-01-01T00:00:00.000Z" });
+
+  const withoutReset = await adapter.run(await request(await tempDir(), "LIMIT_NO_RESET"));
+  assert.equal(withoutReset.status, "limit");
+  assert.deepEqual(withoutReset.limit, { reason: "exhausted", resetsAt: undefined });
+});
+
+test("an ordinary provider error is a failure, not a limit", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(await tempDir(), "BROKEN"));
+  assert.equal(result.status, "failed");
+  assert.equal(result.limit, undefined);
+});
+
+test("a token file readable by others is refused and the agent does not start", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const workdir = await tempDir();
+  const result = await adapter.run({ ...(await request(workdir, "do the ticket")), account: await account("open", 0o644) });
+  assert.equal(result.status, "limit");
+  assert.deepEqual(result.limit, { reason: "rejected" });
+  assert.match(result.summary, /600/);
+  assert.doesNotMatch(result.summary, /open-token/);
+  await assert.rejects(readFile(join(workdir, "made-by-agent.txt")));
 });
 
 test("a missing image is reported before the run starts", async () => {

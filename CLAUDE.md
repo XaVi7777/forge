@@ -2,15 +2,15 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3) plus the first item of stage 2. The orchestrator skeleton works: one executor at a time, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). No merge queue, parallel agents or Linear yet. Update this file when that changes.
+State: build stage 1 (design 12.3) plus the first item of stage 2. The orchestrator skeleton works: one executor at a time, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Accounts come from a pool that remembers limits and rejected tokens (design 11.2), but the orchestrator still stops on a limit instead of waiting for the reset. No merge queue, parallel agents or Linear yet. Update this file when that changes.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
 ## Layout
 
 - `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/verifier.ts` (verdict), `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker).
-- `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
-- `config/settings.yaml` — limits, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `schemas/` — role result schemas.
+- `src/accounts.ts` — the account pool. `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
+- `config/settings.yaml` — limits, account pool pause, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `schemas/` — role result schemas.
 - `docker/agent/` — the sandbox image (`npm run agent-image`). `docker/proxy/` — the allowlist proxy of the sandbox network.
 - `test/` — integration tests on real beads, git and Docker with a scripted agent.
 
@@ -109,6 +109,6 @@ Git flow, the same model Forge applies to products (design section 2):
 - `npm run typecheck` — types.
 - `npm test` — all tests (about 2 minutes; each test creates a real beads database). One file: `node --test test/<name>.test.ts`.
 - `npm run agent-image` — builds the sandbox image; needed before a real run and after changing `docker/agent/`.
-- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs the subscription token in `<data dir>/accounts/claude.token` (permissions 600).
+- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs a subscription token per account in `<data dir>/accounts/<id>.token` (permissions 600).
 
 Run typecheck and tests before reporting a task as done. No linter is configured yet. CI (`.github/workflows/ci.yml`) runs the same two commands on every pull request into `dev` and `main`; a red check blocks the merge.

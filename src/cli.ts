@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { openAccountPool, pooled } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
 import { loadProfile, loadRole, loadSettings } from "./config.ts";
 import { openJournal } from "./journal.ts";
@@ -26,8 +27,9 @@ await mkdir(dataDir, { recursive: true });
 
 const settings = await loadSettings();
 const sandbox = await dockerSandbox(settings.sandbox);
-// The subscription token lives in the data folder, which no container can see (design 12.1).
-const adapter = await claudeAdapter({ sandbox, tokenFile: join(dataDir, "accounts", "claude.token") });
+// The account tokens live in the data folder, which no container can see (design 12.1).
+const pool = openAccountPool({ dir: join(dataDir, "accounts"), limitPauseMinutes: settings.accounts.limit_pause_minutes });
+const adapter = pooled(claudeAdapter({ sandbox }), pool);
 
 const journal = openJournal(join(dataDir, "forge.db"));
 const orchestrator = createOrchestrator({
@@ -49,3 +51,7 @@ const orchestrator = createOrchestrator({
 const summary = await orchestrator.run();
 journal.close();
 console.log(`Stopped (${summary.stopped}): ${summary.closed} closed, ${summary.blocked} blocked`);
+for (const a of pool.accounts()) {
+  if (a.rejectedAt) console.log(`Account ${a.id}: token rejected, replace its token file`);
+  else if (a.pausedUntil) console.log(`Account ${a.id}: limit, paused until ${a.pausedUntil}`);
+}

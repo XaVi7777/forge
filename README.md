@@ -97,7 +97,7 @@ npm install
 npm test
 ```
 
-A real run also needs the sandbox image and a Claude subscription token. Create the token with `claude setup-token` and save it to `<data dir>/accounts/claude.token` with permissions 600.
+A real run also needs the sandbox image and a Claude subscription token. Create the token with `claude setup-token` and save it to `<data dir>/accounts/<id>.token` with permissions 600, for example `claude.token`. Every such file is one account of the pool; add a file to add an account.
 
 ```
 npm run agent-image
