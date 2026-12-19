@@ -34,7 +34,8 @@ try {
 }
 
 const settings = await loadSettings();
-const sandbox = await dockerSandbox(settings.sandbox);
+// Alone on the data folder, so whatever containers carry its label were left by a dead orchestrator.
+const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
 // The account tokens live in the data folder, which no container can see (design 12.1).
 const pool = openAccountPool({ dir: join(dataDir, "accounts"), limitPauseMinutes: settings.accounts.limit_pause_minutes });
 const adapter = pooled(claudeAdapter({ sandbox }), pool);
