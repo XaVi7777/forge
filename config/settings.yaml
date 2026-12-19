@@ -5,6 +5,10 @@ limits:
   crashes: 3           # agent crashes in a row before a ticket is blocked
   ticket_minutes: 60   # time budget of one attempt; a project profile can override it
 
+# The account pool (FR-15, FR-16).
+accounts:
+  limit_pause_minutes: 60   # proposed; how long an account rests after a limit when the provider does not say when it resets
+
 # Model tier -> provider model. The only place that names models (FR-13).
 models:
   strong: opus
