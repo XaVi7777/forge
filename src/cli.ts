@@ -5,6 +5,7 @@ import { openAccountPool, pooled } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
 import { loadProfile, loadRole, loadSettings } from "./config.ts";
 import { openJournal } from "./journal.ts";
+import { lockDataDir } from "./lock.ts";
 import { createOrchestrator } from "./orchestrator.ts";
 import { dockerSandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
@@ -24,6 +25,13 @@ if (positionals[0] !== "run" || !values.service || !values.data || !values.epic)
 const serviceDir = resolve(values.service);
 const dataDir = resolve(values.data);
 await mkdir(dataDir, { recursive: true });
+let unlock: () => void;
+try {
+  unlock = lockDataDir(dataDir);
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
 
 const settings = await loadSettings();
 const sandbox = await dockerSandbox(settings.sandbox);
@@ -50,6 +58,7 @@ const orchestrator = createOrchestrator({
 
 const summary = await orchestrator.run();
 journal.close();
+unlock();
 console.log(`Stopped (${summary.stopped}): ${summary.closed} closed, ${summary.blocked} blocked`);
 for (const a of pool.accounts()) {
   if (a.rejectedAt) console.log(`Account ${a.id}: token rejected, replace its token file`);
