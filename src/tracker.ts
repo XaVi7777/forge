@@ -16,10 +16,18 @@ export interface Tracker {
   setup(): Promise<void>;
   /** Tickets of the epic that can be taken now: open, with no open blockers. */
   ready(epicId: string): Promise<string[]>;
-  withStatus(epicId: string, status: string): Promise<string[]>;
+  /** Tickets of the epic that are not closed, the longest unchanged first. */
+  list(epicId: string): Promise<Ticket[]>;
   get(id: string): Promise<Ticket>;
-  /** Atomically takes a ticket. False if someone else already holds it. */
+  /** Atomically takes a ticket, with a lease. False if someone else already holds it. */
   claim(id: string): Promise<boolean>;
+  /** Refreshes the lease of a ticket in progress. False if this actor no longer holds it. */
+  heartbeat(id: string): Promise<boolean>;
+  /**
+   * Returns to the queue those of the given tickets in progress whose lease ran out more than
+   * `graceSeconds` ago: their holder is dead. Metadata is kept. Returns the tickets it took back.
+   */
+  reclaim(ids: string[], graceSeconds: number): Promise<string[]>;
   /** Gives a held ticket back to the queue. Metadata is kept. */
   release(id: string): Promise<void>;
   setStatus(id: string, status: string): Promise<void>;
@@ -41,35 +49,47 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
     if (r.code !== 0) throw new Error(`bd ${args.join(" ")} failed: ${(r.stderr || r.stdout).trim()}`);
     return r.stdout;
   }
-  async function ids(args: string[]): Promise<string[]> {
-    const rows = JSON.parse(await ok([...args, "--json"])) as { id: string }[];
-    return rows.map((r) => r.id);
-  }
+  const ticket = (i: any): Ticket => ({
+    id: i.id,
+    title: i.title,
+    description: i.description ?? "",
+    acceptance: i.acceptance_criteria ?? "",
+    status: i.status,
+    labels: i.labels ?? [],
+    metadata: i.metadata ?? {},
+  });
 
   return {
     async setup() {
       await ok(["config", "set", "status.custom", CUSTOM_STATUSES]);
       await ok(["config", "set", "events-journal", "true"]);
     },
-    ready: (epicId) => ids(["ready", "--parent", epicId, "--exclude-type", "epic", "--limit", "0"]),
-    withStatus: (epicId, status) => ids(["list", "--parent", epicId, "--status", status, "--limit", "0"]),
+    async ready(epicId) {
+      const rows = JSON.parse(await ok(["ready", "--parent", epicId, "--exclude-type", "epic", "--limit", "0", "--json"]));
+      return rows.map((r: { id: string }) => r.id);
+    },
+    async list(epicId) {
+      return JSON.parse(await ok(["list", "--parent", epicId, "--sort", "updated", "--reverse", "--limit", "0", "--json"])).map(ticket);
+    },
     async get(id) {
-      const [i] = JSON.parse(await ok(["show", id, "--json"]));
-      return {
-        id: i.id,
-        title: i.title,
-        description: i.description ?? "",
-        acceptance: i.acceptance_criteria ?? "",
-        status: i.status,
-        labels: i.labels ?? [],
-        metadata: i.metadata ?? {},
-      };
+      return ticket(JSON.parse(await ok(["show", id, "--json"]))[0]);
     },
     async claim(id) {
       const r = await bd(["update", id, "--claim"]);
       if (r.code === 0) return true;
       if (/already claimed/.test(r.stderr + r.stdout)) return false;
       throw new Error(`bd claim ${id} failed: ${(r.stderr || r.stdout).trim()}`);
+    },
+    async heartbeat(id) {
+      const r = await bd(["heartbeat", id]);
+      if (r.code === 0) return true;
+      if (/lease not held|already claimed/.test(r.stderr + r.stdout)) return false;
+      throw new Error(`bd heartbeat ${id} failed: ${(r.stderr || r.stdout).trim()}`);
+    },
+    async reclaim(ids, graceSeconds) {
+      if (ids.length === 0) return [];
+      const out = await ok(["reclaim", ...ids.flatMap((id) => ["--id", id]), "--older-than", `${graceSeconds}s`, "--json"]);
+      return JSON.parse(out).reclaimed.map((r: { id: string }) => r.id);
     },
     async release(id) {
       await ok(["unclaim", id]);

@@ -15,18 +15,22 @@ function reasonCodes(role: RoleSpec): string[] {
   return Array.isArray(codes) ? codes.filter((c) => typeof c === "string") : [];
 }
 
+/** The file in the verifier's working folder that holds the diff. Never committed: the folder is reset after the call. */
+export const DIFF_FILE = ".forge-review.diff";
+
 /**
  * The verifier's whole input (FR-21): the ticket and the diff, nothing from the
- * executor's conversation or from earlier attempts.
+ * executor's conversation or from earlier attempts. The diff can be larger than
+ * a task may be, so the task only names the file it is in.
  */
-export function verifierTask(role: RoleSpec, ticket: Ticket, diff: string): string {
+export function verifierTask(role: RoleSpec, ticket: Ticket): string {
   const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
   if (ticket.description) parts.push("", ticket.description);
   if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
   parts.push(
     "",
-    "Diff of the ticket branch against the epic branch:",
-    diff,
+    `The diff of the ticket branch against the epic branch is in the file ${DIFF_FILE} in the current directory. ` +
+      "Read it first; it is not part of the ticket's changes.",
     "",
     `Return the verdict as JSON: {"ticket": "${ticket.id}", "verdict": "accepted" | "rejected", ` +
       `"reason_code": null | ${reasonCodes(role).map((c) => `"${c}"`).join(" | ")}, ` +

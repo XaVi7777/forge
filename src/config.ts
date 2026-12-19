@@ -6,8 +6,9 @@ import { parse } from "yaml";
 export type ModelTier = "strong" | "standard" | "cheap";
 
 export interface Settings {
-  limits: { attempts: number; crashes: number; ticket_minutes: number };
+  limits: { attempts: number; crashes: number; ticket_minutes: number; parallel: number };
   accounts: { limit_pause_minutes: number };
+  lease: { heartbeat_seconds: number; reclaim_grace_seconds: number; poll_seconds: number };
   models: Record<ModelTier, string>;
   sandbox: { image: string; memory: string; cpus: number; network: { proxy_image: string; allow: string[] } };
   ticket_gate: { command: string; reason: string }[];

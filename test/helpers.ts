@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
@@ -8,6 +8,7 @@ import { openJournal } from "../src/journal.ts";
 import { createOrchestrator } from "../src/orchestrator.ts";
 import { hostSandbox } from "../src/sandbox.ts";
 import { beadsTracker } from "../src/tracker.ts";
+import { DIFF_FILE } from "../src/verifier.ts";
 import { gitWorkspace } from "../src/workspace.ts";
 
 export interface PlanTicket {
@@ -22,10 +23,10 @@ const BD_ENV = { ...process.env, BD_NON_INTERACTIVE: "1" };
 
 /**
  * A product workspace in a temp folder: a code repository whose only check is
- * "answer.txt contains ok", and a service repository with a real beads database
- * holding one epic with the given tickets.
+ * "answer.txt contains ok" (or the given `check`), and a service repository with a
+ * real beads database holding one epic with the given tickets.
  */
-export async function fixture(tickets: PlanTicket[]) {
+export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.txt") {
   const root = await mkdtemp(join(tmpdir(), "forge-test-"));
   const code = join(root, "code");
   const service = join(root, "service");
@@ -44,7 +45,7 @@ export async function fixture(tickets: PlanTicket[]) {
   await execOk("bd", ["init", "-p", "t", "--skip-agents", "--skip-hooks"], { cwd: service, env: BD_ENV });
   await writeFile(
     join(service, "product.yaml"),
-    `repos:\n  - id: app\n    url: ${code}\n    commands: { test: "grep -q ok answer.txt" }\n`,
+    `repos:\n  - id: app\n    url: ${code}\n    commands: { test: ${JSON.stringify(check)} }\n`,
   );
   const plan = {
     nodes: [
@@ -65,7 +66,11 @@ export async function fixture(tickets: PlanTicket[]) {
   const epicBranch = `epic/${ids.epic}`;
 
   /** A fresh orchestrator over the same state, as after a process restart. */
-  async function orchestrator(adapter: ProviderAdapter, limits: Partial<Settings["limits"]> = {}) {
+  async function orchestrator(
+    adapter: ProviderAdapter,
+    limits: Partial<Settings["limits"]> = {},
+    lease: Partial<Settings["lease"]> = {},
+  ) {
     const settings = await loadSettings();
     return createOrchestrator({
       tracker,
@@ -74,7 +79,7 @@ export async function fixture(tickets: PlanTicket[]) {
       sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, epicBranch),
       profile: await loadProfile(service),
-      settings: { ...settings, limits: { ...settings.limits, ...limits } },
+      settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,
@@ -86,7 +91,10 @@ export async function fixture(tickets: PlanTicket[]) {
   /** Runs git in the orchestrator's clone of the code repository. */
   const git = (...args: string[]) => execOk("git", args, { cwd: join(dataDir, "repos", "app") });
 
-  return { ids, tracker, journal, orchestrator, git, epicBranch };
+  /** Runs bd on the tracker's database, for what the tracker interface does not show. */
+  const bd = (...args: string[]) => execOk("bd", ["-C", service, ...args], { env: BD_ENV });
+
+  return { ids, tracker, journal, orchestrator, git, bd, epicBranch, dataDir };
 }
 
 /** The verifier verdict (design 11.3) as an agent result. */
@@ -105,21 +113,25 @@ type Act = (req: AgentRequest, call: number) => Promise<Partial<AgentResult> | v
 /**
  * An agent scripted by the test. `act` is the executor: it does the "work" and may
  * override parts of the result. `verify` is the verifier; it accepts unless scripted otherwise.
+ * `diffs` holds the diff file each verifier call was given.
  */
 export function fakeAdapter(
   act: Act,
   verify: Act = async () => {},
-): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[] } {
+): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[]; diffs: string[] } {
   const requests: AgentRequest[] = [];
   const reviews: AgentRequest[] = [];
+  const diffs: string[] = [];
   return {
     requests,
     reviews,
+    diffs,
     async run(req) {
       const isVerifier = req.role.id === "verifier";
       const calls = isVerifier ? reviews : requests;
-      calls.push(req);
-      const override = (await (isVerifier ? verify : act)(req, calls.length)) ?? {};
+      const call = calls.push(req);
+      if (isVerifier) diffs[call - 1] = await readFile(join(req.workdir, DIFF_FILE), "utf8");
+      const override = (await (isVerifier ? verify : act)(req, call)) ?? {};
       return {
         status: "done",
         summary: "done",
