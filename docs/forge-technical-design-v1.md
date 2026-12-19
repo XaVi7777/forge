@@ -432,6 +432,9 @@ Budget:       60 min
 - One container per agent with its worktree mounted, its own database and ports. No access to the Docker socket, to other worktrees or to the data folder.
 - Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
+  - Containers attach only to a Docker network without a route out (`--internal`): no direct connections and no external DNS. The only exit is one shared HTTP proxy container, which serves the hosts listed in `sandbox.network.allow` of the platform settings (exact names; https on port 443, http on port 80) and refuses the rest. Containers get the proxy through the standard `HTTPS_PROXY` and `HTTP_PROXY` variables, so git works over https only.
+  - The proxy and its network are created on demand, named after their configuration, shared by parallel containers and left running between runs; a proxy of an older configuration is removed once no container uses it.
+  - Containers on the sandbox network can reach each other, and on Linux possibly services the host binds to all interfaces (to verify).
 - Git credentials: a token limited to the product repositories, with push allowed by branch protection only to `ticket/*`.
 - Product secrets come from an env file on the machine with 600 permissions and are passed to containers as environment variables. They never enter the agent's prompt, the logs or the reports. A secret scanner runs on every diff and on the data folder.
 - The provider token of an account is mounted only into the containers of agents assigned to that account.

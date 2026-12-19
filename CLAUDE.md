@@ -2,7 +2,7 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3). The orchestrator skeleton works: one executor at a time, ticket gate, squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container (design 12.1); the network allowlist is not built yet. No verifier, merge queue or Linear yet. Update this file when that changes.
+State: build stage 1 (design 12.3). The orchestrator skeleton works: one executor at a time, ticket gate, squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). No verifier, merge queue or Linear yet. Update this file when that changes.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
@@ -10,8 +10,8 @@ Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax o
 
 - `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker).
 - `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
-- `config/settings.yaml` — limits, model tiers, gate steps. `roles/*.yaml` — roles as data.
-- `docker/agent/` — the sandbox image (`npm run agent-image`).
+- `config/settings.yaml` — limits, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data.
+- `docker/agent/` — the sandbox image (`npm run agent-image`). `docker/proxy/` — the allowlist proxy of the sandbox network.
 - `test/` — integration tests on real beads, git and Docker with a scripted agent.
 
 ## Source of truth

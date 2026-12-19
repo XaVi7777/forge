@@ -90,7 +90,7 @@ Current stage: **1**.
 
 ## Running
 
-Requires Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 and Docker. Tests need only these.
+Requires Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 and Docker. Tests need only these and an internet connection.
 
 ```
 npm install
