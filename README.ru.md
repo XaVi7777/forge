@@ -92,7 +92,7 @@ V1 обкатывается на проекте «Modul Steel» — ERP на Rea
 
 ## Запуск
 
-Нужны Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 и Docker. Для тестов этого достаточно.
+Нужны Node 24, git, [beads](https://github.com/gastownhall/beads) 1.4 и Docker. Для тестов достаточно этого и доступа в интернет.
 
 ```
 npm install
