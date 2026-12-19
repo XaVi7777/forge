@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openAccountPool } from "../src/accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, type Settings } from "../src/config.ts";
 import { execOk } from "../src/exec.ts";
 import { openJournal } from "../src/journal.ts";
-import { createOrchestrator } from "../src/orchestrator.ts";
+import { createOrchestrator, type OrchestratorDeps } from "../src/orchestrator.ts";
 import { hostSandbox } from "../src/sandbox.ts";
 import { beadsTracker } from "../src/tracker.ts";
 import { DIFF_FILE } from "../src/verifier.ts";
@@ -65,14 +66,45 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   const journal = openJournal(join(dataDir, "forge.db"));
   const epicBranch = `epic/${ids.epic}`;
 
-  /** A fresh orchestrator over the same state, as after a process restart. */
+  /**
+   * The account pool of the data folder with one token file per id, and a clock the test owns:
+   * `sleepUntil` moves the clock to the moment instead of waiting and records it in `slept`.
+   * Every `open()` reads the stored state again, as a new process does.
+   */
+  async function accounts(ids: string[]) {
+    const dir = join(dataDir, "accounts");
+    await mkdir(dir, { recursive: true });
+    for (const id of ids) {
+      await writeFile(join(dir, `${id}.token`), `secret-of-${id}\n`);
+      await chmod(join(dir, `${id}.token`), 0o600);
+    }
+    let time = Date.now();
+    const slept: Date[] = [];
+    return {
+      open: () => openAccountPool({ dir, limitPauseMinutes: 60, now: () => new Date(time) }),
+      now: () => new Date(time),
+      slept,
+      sleepUntil: async (at: Date) => {
+        slept.push(at);
+        time = Math.max(time, at.getTime());
+      },
+    };
+  }
+  const single = await accounts(["a"]);
+
+  /** A fresh orchestrator over the same state, as after a process restart. One account unless a pool is given. */
   async function orchestrator(
     adapter: ProviderAdapter,
     limits: Partial<Settings["limits"]> = {},
     lease: Partial<Settings["lease"]> = {},
+    waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil">> = {},
   ) {
     const settings = await loadSettings();
     return createOrchestrator({
+      pool: single.open(),
+      // A test that expects no wait for a limit must not get a silent one.
+      sleepUntil: (at) => Promise.reject(new Error(`unexpected wait until ${at.toISOString()}`)),
+      ...waiting,
       tracker,
       journal,
       adapter,
@@ -94,7 +126,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   /** Runs bd on the tracker's database, for what the tracker interface does not show. */
   const bd = (...args: string[]) => execOk("bd", ["-C", service, ...args], { env: BD_ENV });
 
-  return { ids, tracker, journal, orchestrator, git, bd, epicBranch, dataDir };
+  return { ids, tracker, journal, orchestrator, accounts, git, bd, epicBranch, dataDir };
 }
 
 /** The verifier verdict (design 11.3) as an agent result. */

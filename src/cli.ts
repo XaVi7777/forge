@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { openAccountPool, pooled } from "./accounts.ts";
+import { openAccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
 import { loadProfile, loadRole, loadSettings } from "./config.ts";
 import { openJournal } from "./journal.ts";
@@ -38,13 +38,13 @@ const settings = await loadSettings();
 const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
 // The account tokens live in the data folder, which no container can see (design 12.1).
 const pool = openAccountPool({ dir: join(dataDir, "accounts"), limitPauseMinutes: settings.accounts.limit_pause_minutes });
-const adapter = pooled(claudeAdapter({ sandbox }), pool);
 
 const journal = openJournal(join(dataDir, "forge.db"));
 const orchestrator = createOrchestrator({
   tracker: beadsTracker(serviceDir),
   journal,
-  adapter,
+  adapter: claudeAdapter({ sandbox }),
+  pool,
   sandbox,
   workspace: gitWorkspace(dataDir, `epic/${values.epic}`),
   profile: await loadProfile(serviceDir),

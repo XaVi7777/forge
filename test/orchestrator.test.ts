@@ -118,19 +118,6 @@ test("an agent that reports done but changed nothing does not close the ticket",
   assert.equal((await fx.tracker.get(fx.ids.a!)).metadata.last_reason, "CRITERIA_NOT_MET");
 });
 
-test("an account limit stops the run and leaves the ticket in the queue", async () => {
-  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
-  const limited = await fx.orchestrator(fakeAdapter(async () => ({ status: "limit" as const })));
-
-  assert.deepEqual(await limited.run(), { closed: 0, blocked: 0, stopped: "limit" });
-  const ticket = await fx.tracker.get(fx.ids.a!);
-  assert.equal(ticket.status, "open");
-  assert.equal(ticket.metadata.attempts, undefined);
-
-  const resumed = await fx.orchestrator(fakeAdapter((req) => answer(req, "ok\n")));
-  assert.equal((await resumed.run()).closed, 1);
-});
-
 test("a ticket with a green gate is reviewed by a verifier with a clean context, then merged and closed", async () => {
   const fx = await fixture([{ key: "a", title: "Write the answer", acceptance: "Given answer.txt Then it says ok" }]);
   let statusInReview = "";
@@ -267,7 +254,9 @@ test("a verdict for another ticket or an acceptance with a reason code is not an
 
 test("a ticket left in review by a dead orchestrator is verified after a restart, not merged blindly or redone", async () => {
   const fx = await fixture([{ key: "a", title: "Write the answer" }]);
-  // The account limit stops the first process in the middle of the review, with leftovers in the working folder.
+  const pool = await fx.accounts(["a"]);
+  // The first process dies in the middle of the review: the verifier leaves leftovers in the working
+  // folder and hits the limit of the only account, and the process is killed while it waits for the reset.
   const first = fakeAdapter(
     (req) => answer(req, "ok\n"),
     async (req) => {
@@ -275,15 +264,19 @@ test("a ticket left in review by a dead orchestrator is verified after a restart
       return { status: "limit" as const, resultJson: undefined };
     },
   );
-  assert.deepEqual(await (await fx.orchestrator(first)).run(), { closed: 0, blocked: 0, stopped: "limit" });
+  const killed = await fx.orchestrator(first, {}, {}, { pool: pool.open(), sleepUntil: () => Promise.reject(new Error("killed")) });
+  await assert.rejects(killed.run(), /killed/);
   const waiting = await fx.tracker.get(fx.ids.a!);
   assert.equal(waiting.status, "in_review");
   assert.equal(waiting.metadata.attempts, undefined);
   assert.equal((await fx.git("rev-list", "--count", fx.epicBranch)).trim(), "1", "nothing is merged");
 
+  // The new process finds the account still paused, waits for its reset and continues by itself (FR-16).
   const second = fakeAdapter(async () => assert.fail("the executor must not run again"));
-  assert.deepEqual(await (await fx.orchestrator(second)).run(), { closed: 1, blocked: 0, stopped: "idle" });
+  const restarted = await fx.orchestrator(second, {}, {}, { pool: pool.open(), sleepUntil: pool.sleepUntil });
+  assert.deepEqual(await restarted.run(), { closed: 1, blocked: 0, stopped: "idle" });
 
+  assert.equal(pool.slept.length, 1, "the pause of the account survived the restart");
   assert.equal(second.reviews.length, 1);
   assert.equal(existsSync(join(second.reviews[0]!.workdir, "leftover.txt")), false, "the verifier sees the committed state");
   assert.match(second.diffs[0]!, /\+ok/);

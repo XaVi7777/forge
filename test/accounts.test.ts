@@ -3,8 +3,8 @@ import { chmod, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openAccountPool, pooled, readToken } from "../src/accounts.ts";
-import type { AccountHandle, AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
+import { openAccountPool, readToken } from "../src/accounts.ts";
+import type { AccountHandle, AgentResult } from "../src/adapter.ts";
 
 const START = new Date("2026-12-19T10:00:00Z");
 const MINUTE = 60_000;
@@ -143,34 +143,4 @@ test("a token file readable by others is refused, and so is a folder without acc
   const empty = await fixture([]);
   assert.throws(empty.open, /No accounts/);
   assert.throws(() => openAccountPool({ dir: join(empty.dir, "missing"), limitPauseMinutes: 60 }), /No accounts/);
-});
-
-test("a pooled adapter assigns accounts, reports limits and makes no call when none can serve", async () => {
-  const { open, at } = await fixture(["a", "b"]);
-  const pool = open();
-  const calls: string[] = [];
-  const outcomes = [result("done"), exhausted(at(30)), rejected()];
-  const inner: ProviderAdapter = {
-    async run(req) {
-      calls.push(req.account!.id);
-      return outcomes.shift()!;
-    },
-  };
-  const request: AgentRequest = {
-    workdir: "", role: { id: "executor", goal: "", model_tier: "standard", tools: [], instructions: [] },
-    task: "", modelTier: "standard", model: "m", timeoutMs: 1, logPath: "log",
-  };
-  const adapter = pooled(inner, pool);
-
-  assert.equal((await adapter.run(request)).status, "done");
-  assert.equal((await adapter.run(request)).status, "limit");
-  assert.deepEqual(calls, ["a", "b"]);
-  assert.deepEqual((await adapter.run(request)).limit, { reason: "rejected" });
-  assert.deepEqual(calls, ["a", "b", "a"]);
-
-  const refused = await adapter.run(request);
-  assert.equal(refused.status, "limit");
-  assert.deepEqual(refused.limit, { reason: "exhausted", resetsAt: at(30).toISOString() });
-  assert.match(refused.summary, /paused until/);
-  assert.equal(calls.length, 3, "the provider was not called");
 });
