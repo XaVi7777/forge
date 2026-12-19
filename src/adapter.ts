@@ -15,6 +15,11 @@ export interface AgentRequest {
 export interface AgentResult {
   status: "done" | "failed" | "limit" | "crash";
   summary: string;
+  /**
+   * The structured result of a role that has an `output_schema`. The adapter asks the provider
+   * to follow the schema; the caller still checks the value before acting on it.
+   */
+  resultJson?: unknown;
   /** The model that actually served the call. */
   model: string;
   usage: {

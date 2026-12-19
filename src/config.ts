@@ -18,6 +18,8 @@ export interface RoleSpec {
   model_tier: ModelTier;
   tools: string[];
   instructions: string[];
+  /** JSON Schema of the role's structured result. A path in the role file; `loadRole` loads the schema itself. */
+  output_schema?: Record<string, unknown>;
 }
 
 export interface RepoProfile {
@@ -39,5 +41,9 @@ async function yaml<T>(path: string): Promise<T> {
 }
 
 export const loadSettings = () => yaml<Settings>(join(platformRoot, "config", "settings.yaml"));
-export const loadRole = (id: string) => yaml<RoleSpec>(join(platformRoot, "roles", `${id}.yaml`));
+export async function loadRole(id: string): Promise<RoleSpec> {
+  const role = await yaml<Omit<RoleSpec, "output_schema"> & { output_schema?: string }>(join(platformRoot, "roles", `${id}.yaml`));
+  if (!role.output_schema) return { ...role, output_schema: undefined };
+  return { ...role, output_schema: JSON.parse(await readFile(join(platformRoot, role.output_schema), "utf8")) };
+}
 export const loadProfile = (serviceDir: string) => yaml<Profile>(join(serviceDir, "product.yaml"));
