@@ -109,4 +109,4 @@ Git flow, the same model Forge applies to products (design section 2):
 - `npm test` — all tests (about 2 minutes; each test creates a real beads database). One file: `node --test test/<name>.test.ts`.
 - `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor.
 
-Run typecheck and tests before reporting a task as done. No linter is configured yet.
+Run typecheck and tests before reporting a task as done. No linter is configured yet. CI (`.github/workflows/ci.yml`) runs the same two commands on every pull request into `dev` and `main`; a red check blocks the merge.
