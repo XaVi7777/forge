@@ -39,7 +39,8 @@ export async function claudeAdapter(opts: ClaudeAdapterOptions): Promise<Provide
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs },
+        // A role with no writing tool cannot change the worktree by any other means either (FR-29).
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });

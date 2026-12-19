@@ -84,6 +84,22 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   assert.doesNotMatch(probe.stdout, /outside\.txt|docker\.sock/);
 });
 
+test("a role without a writing tool gets the worktree read-only", async () => {
+  const workdir = await tempDir();
+  await writeFile(join(workdir, "code.txt"), "the diff");
+  const sandbox = await dockerSandbox(LIMITS);
+  const adapter = await claudeAdapter({ sandbox, tokenFile: await tokenFile() });
+  const result = await adapter.run({ ...request(workdir, "judge the ticket"), role: { ...ROLE, id: "verifier", tools: ["read"] } });
+
+  assert.equal(result.status, "done", "the agent itself still runs");
+  await assert.rejects(readFile(join(workdir, "made-by-agent.txt")), "the agent could not write into the worktree");
+
+  const probe = await sandbox.run(workdir, ["sh", "-c", "cat code.txt && echo changed > code.txt"], { readOnly: true });
+  assert.match(probe.stdout, /the diff/);
+  assert.notEqual(probe.code, 0);
+  assert.equal(await readFile(join(workdir, "code.txt"), "utf8"), "the diff");
+});
+
 test("a timed out agent is reported as failed and its container is removed", async () => {
   const workdir = await tempDir();
   const adapter = await claudeAdapter({ sandbox: await dockerSandbox(LIMITS), tokenFile: await tokenFile() });

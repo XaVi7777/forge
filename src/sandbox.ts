@@ -8,6 +8,8 @@ export interface SandboxRunOptions {
   /** The only variables the command gets besides the image's own. */
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** The command can read `workdir` but not change it (FR-29). */
+  readOnly?: boolean;
 }
 
 /**
@@ -122,7 +124,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig): Promise<Sandbox> 
           "--user", `${uid}:${gid}`,
           "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--memory", cfg.memory, "--cpus", String(cfg.cpus),
-          "--volume", `${workdir}:/work`, "--workdir", "/work",
+          "--volume", `${workdir}:/work${opts.readOnly ? ":ro" : ""}`, "--workdir", "/work",
           // Names only: the values travel in the docker client's environment, not in its arguments.
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,
@@ -149,7 +151,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig): Promise<Sandbox> 
   };
 }
 
-/** No isolation: the command runs on the host. For tests of the orchestrator only. */
+/** No isolation: the command runs on the host and `readOnly` is not enforced. For tests of the orchestrator only. */
 export function hostSandbox(): Sandbox {
   return {
     run: (workdir, argv, opts = {}) =>
