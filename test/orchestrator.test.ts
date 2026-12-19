@@ -44,6 +44,7 @@ test("a red gate returns the ticket, and the next attempt sees why", async () =>
     [5, "fail", "UNIT_FAIL"],
     [5, "pass", null],
     [6, "pass", null],
+    [7, "pass", null],
   ]);
   assert.deepEqual(fx.journal.agentCalls(fx.ids.a!).map((c) => [c.role, c.attempt]), [
     ["executor", 1],
@@ -88,18 +89,6 @@ test("a ticket is not taken before the ticket it depends on is closed", async ()
   assert.equal(summary.closed, 2);
   assert.match(agent.requests[0]!.task, /First/);
   assert.match(agent.requests[1]!.task, /Second/);
-});
-
-test("a ticket left in progress by a dead orchestrator is picked up after a restart", async () => {
-  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
-  await fx.tracker.setup();
-  assert.equal(await fx.tracker.claim(fx.ids.a!), true); // the old process took it and died
-
-  const orch = await fx.orchestrator(fakeAdapter((req) => answer(req, "ok\n")));
-  const summary = await orch.run();
-
-  assert.equal(summary.closed, 1);
-  assert.equal((await fx.tracker.get(fx.ids.a!)).status, "closed");
 });
 
 test("agent crashes do not use up attempts, but three in a row block the ticket", async () => {
@@ -165,7 +154,7 @@ test("a ticket with a green gate is reviewed by a verifier with a clean context,
   assert.deepEqual(review.role.tools, ["read"]);
   assert.match(review.task, new RegExp(`Ticket ${fx.ids.a}: Write the answer`));
   assert.match(review.task, /Given answer\.txt Then it says ok/);
-  assert.match(review.task, /\+\+\+ b\/answer\.txt\n@@.*\n\+ok/, "the diff against the epic branch");
+  assert.match(agent.diffs[0]!, /\+\+\+ b\/answer\.txt\n@@.*\n\+ok/, "the diff against the epic branch");
   assert.doesNotMatch(review.task, /EXECUTOR-CHATTER/, "nothing from the executor's conversation");
 
   assert.equal((await fx.git("show", `${fx.epicBranch}:answer.txt`)).trim(), "ok");
@@ -176,6 +165,7 @@ test("a ticket with a green gate is reviewed by a verifier with a clean context,
   assert.deepEqual(fx.journal.gateResults(fx.ids.a!).map((g) => [g.gate, g.verdict]), [
     [5, "pass"],
     [6, "pass"],
+    [7, "pass"],
   ]);
 });
 
@@ -190,7 +180,6 @@ test("a rejected ticket is returned unmerged, and the next attempt sees the reas
   );
   const orch = await fx.orchestrator(agent);
 
-  await orch.recover();
   assert.equal(await orch.step(), "returned");
   const returned = await fx.tracker.get(fx.ids.a!);
   assert.equal(returned.status, "returned");
@@ -198,6 +187,7 @@ test("a rejected ticket is returned unmerged, and the next attempt sees the reas
   assert.equal(returned.metadata.last_reason, "TEST_WEAKENED");
   assert.equal((await fx.git("rev-list", "--count", fx.epicBranch)).trim(), "1", "nothing is merged");
 
+  assert.equal(await orch.step(), "queued");
   assert.equal(await orch.step(), "closed");
   assert.match(agent.requests[1]!.task, /TEST_WEAKENED/);
   assert.match(agent.requests[1]!.task, /FINDING-NO-NEWLINE-CHECK/);
@@ -296,7 +286,7 @@ test("a ticket left in review by a dead orchestrator is verified after a restart
 
   assert.equal(second.reviews.length, 1);
   assert.equal(existsSync(join(second.reviews[0]!.workdir, "leftover.txt")), false, "the verifier sees the committed state");
-  assert.match(second.reviews[0]!.task, /\+ok/);
+  assert.match(second.diffs[0]!, /\+ok/);
   assert.equal((await fx.tracker.get(fx.ids.a!)).status, "closed");
   assert.equal((await fx.git("show", `${fx.epicBranch}:answer.txt`)).trim(), "ok");
   assert.deepEqual(fx.journal.agentCalls(fx.ids.a!).map((c) => [c.role, c.outcome]), [
@@ -324,4 +314,47 @@ test("whatever the verifier does to the working folder or the ticket branch does
 
   assert.equal((await fx.git("show", `${fx.epicBranch}:answer.txt`)).trim(), "ok");
   assert.equal((await fx.git("ls-tree", "-r", "--name-only", fx.epicBranch)).trim(), "README.md\nanswer.txt");
+});
+
+test("crashes are counted in a row: a call that did not crash resets the counter", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  // crash, crash, a red gate, crash, crash, done: four crashes, never three in a row.
+  const agent = fakeAdapter(async (req, call) => {
+    if (call === 3) return answer(req, "wrong\n");
+    if (call === 6) return answer(req, "ok\n");
+    return { status: "crash" as const };
+  });
+  const orch = await fx.orchestrator(agent);
+
+  assert.deepEqual(await orch.run(), { closed: 1, blocked: 0, stopped: "idle" });
+
+  assert.equal(agent.requests.length, 6);
+  const ticket = await fx.tracker.get(fx.ids.a!);
+  assert.equal(ticket.status, "closed");
+  assert.equal(ticket.metadata.crashes, 0);
+  assert.equal(ticket.metadata.attempts, 1, "only the red gate used up an attempt");
+});
+
+test("a diff larger than a command-line argument reaches the verifier as a file that is never committed", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  const big = "BIG-LINE ".repeat(8).concat("\n").repeat(40_000); // about 3 MB
+  let seenByVerifier = "";
+  const agent = fakeAdapter(
+    async (req) => {
+      await answer(req, "ok\n");
+      await writeFile(join(req.workdir, "big.txt"), big);
+    },
+    async (req) => {
+      const file = /in the file (\S+) in the current directory/.exec(req.task)![1]!;
+      seenByVerifier = await readFile(join(req.workdir, file), "utf8");
+    },
+  );
+  const orch = await fx.orchestrator(agent);
+
+  assert.deepEqual(await orch.run(), { closed: 1, blocked: 0, stopped: "idle" });
+
+  assert.ok(agent.reviews[0]!.task.length < 10_000, "the task itself stays small");
+  assert.ok(seenByVerifier.length > big.length, "the whole diff is in the file the task names");
+  assert.match(seenByVerifier, /\+\+\+ b\/answer\.txt\n@@.*\n\+ok/);
+  assert.equal((await fx.git("ls-tree", "-r", "--name-only", fx.epicBranch)).trim(), "README.md\nanswer.txt\nbig.txt");
 });

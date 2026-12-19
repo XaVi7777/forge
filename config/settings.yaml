@@ -4,6 +4,13 @@ limits:
   attempts: 3          # failed attempts before a ticket is blocked (FR-23)
   crashes: 3           # agent crashes in a row before a ticket is blocked
   ticket_minutes: 60   # time budget of one attempt; a project profile can override it
+  parallel: 4          # tickets worked on by agents at the same time (proposed); the merge queue runs beside them
+
+# The beads lease of a ticket in progress (design section 5). Beads fixes its lifetime at 5 minutes.
+lease:
+  heartbeat_seconds: 60        # how often the lease is refreshed while the ticket is worked on (proposed)
+  reclaim_grace_seconds: 60    # a lease must be expired this long before its ticket returns to the queue (proposed)
+  poll_seconds: 30             # how often a run that waits for such a lease looks again (proposed)
 
 # The account pool (FR-15, FR-16).
 accounts:

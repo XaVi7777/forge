@@ -2,7 +2,7 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3) plus the first item of stage 2. The orchestrator skeleton works: one executor at a time, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), squash merge, event journal, restart recovery. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Accounts come from a pool that remembers limits and rejected tokens (design 11.2), but the orchestrator still stops on a limit instead of waiting for the reset. No merge queue, parallel agents or Linear yet. Update this file when that changes.
+State: build stage 1 (design 12.3) plus most of stage 2. The orchestrator works on several tickets at a time (`limits.parallel`): executor, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), merge queue (gate 7, without e2e scenarios), one commit per ticket, event journal, restart recovery through beads leases. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Accounts come from a pool that remembers limits and rejected tokens (design 11.2), but the orchestrator still stops on a limit instead of waiting for the reset. No branch protection, scheduler ceilings (FR-10, FR-11), stopping of containers left by a dead orchestrator, or Linear yet. Update this file when that changes.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
@@ -107,7 +107,7 @@ Git flow, the same model Forge applies to products (design section 2):
 
 - `npm install` — dependencies.
 - `npm run typecheck` — types.
-- `npm test` — all tests (about 2 minutes; each test creates a real beads database). One file: `node --test test/<name>.test.ts`.
+- `npm test` — all tests (about 8 minutes: each test creates a real beads database, and one waits for a real 5-minute beads lease to run out). One file: `node --test test/<name>.test.ts`.
 - `npm run agent-image` — builds the sandbox image; needed before a real run and after changing `docker/agent/`.
 - `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs a subscription token per account in `<data dir>/accounts/<id>.token` (permissions 600).
 
