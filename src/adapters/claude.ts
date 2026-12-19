@@ -5,6 +5,7 @@ import type { Sandbox } from "../sandbox.ts";
 
 /** Neutral role tools -> Claude Code tools. */
 const TOOLS: Record<string, string[]> = {
+  read: ["Read", "Glob", "Grep"],
   files: ["Read", "Edit", "Write", "Glob", "Grep"],
   shell: ["Bash"],
   git: ["Bash"],
@@ -34,7 +35,10 @@ export async function claudeAdapter(opts: ClaudeAdapterOptions): Promise<Provide
       const r = await opts.sandbox.run(
         req.workdir,
         ["claude", "-p", req.task, "--output-format", "json", "--model", req.model,
-         "--permission-mode", "acceptEdits", "--allowedTools", tools.join(",")],
+         "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
+         // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
+         "--tools", tools.join(","),
+         ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
@@ -66,7 +70,7 @@ export async function claudeAdapter(opts: ClaudeAdapterOptions): Promise<Provide
         const limit = [401, 403, 429].includes(out.api_error_status) || /usage limit|rate limit/i.test(summary);
         return { ...base, model, status: limit ? "limit" : "failed", summary, usage };
       }
-      return { ...base, model, status: "done", summary, usage };
+      return { ...base, model, status: "done", summary, resultJson: out.structured_output, usage };
     },
   };
 }

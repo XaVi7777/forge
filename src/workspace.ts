@@ -12,6 +12,13 @@ export interface Workspace {
   commit(repo: RepoProfile, ticketId: string, message: string): Promise<void>;
   /** True if the ticket branch differs from the epic branch. */
   hasChanges(repo: RepoProfile, ticketId: string): Promise<boolean>;
+  /**
+   * For the verifier: puts the working folder back to the committed state of the ticket branch
+   * and returns it with that commit and the diff against the epic branch.
+   */
+  review(repo: RepoProfile, ticketId: string): Promise<{ workdir: string; commit: string; diff: string }>;
+  /** Puts the ticket branch and the working folder back to `commit`, dropping everything else. */
+  restore(repo: RepoProfile, ticketId: string, commit: string): Promise<void>;
   /** Squash-merges the ticket into the epic branch as one commit. False on conflict. */
   merge(repo: RepoProfile, ticketId: string, message: string): Promise<boolean>;
   /** Removes the working folder and the ticket branch. */
@@ -64,6 +71,17 @@ export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
     },
     async hasChanges(repo, id) {
       return (await tryGit(cloneDir(repo), "diff", "--quiet", epicBranch, branch(id))).code !== 0;
+    },
+    async review(repo, id) {
+      const workdir = workDir(repo, id);
+      const commit = (await git(workdir, "rev-parse", "HEAD")).trim();
+      await this.restore(repo, id, commit);
+      return { workdir, commit, diff: await git(cloneDir(repo), "diff", epicBranch, commit) };
+    },
+    async restore(repo, id, commit) {
+      const wt = workDir(repo, id);
+      await git(wt, "reset", "-q", "--hard", commit);
+      await git(wt, "clean", "-q", "-fd");
     },
     async merge(repo, id, message) {
       const dir = cloneDir(repo);

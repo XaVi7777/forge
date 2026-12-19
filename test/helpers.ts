@@ -14,6 +14,7 @@ export interface PlanTicket {
   key: string;
   title: string;
   blockedBy?: string[];
+  acceptance?: string;
 }
 
 const GIT = ["-c", "user.name=test", "-c", "user.email=test@localhost"];
@@ -55,6 +56,9 @@ export async function fixture(tickets: PlanTicket[]) {
   await writeFile(join(root, "plan.json"), JSON.stringify(plan));
   const out = await execOk("bd", ["create", "--graph", join(root, "plan.json"), "--json"], { cwd: service, env: BD_ENV });
   const ids = JSON.parse(out).ids as Record<string, string>;
+  for (const t of tickets) {
+    if (t.acceptance) await execOk("bd", ["update", ids[t.key]!, "--acceptance", t.acceptance], { cwd: service, env: BD_ENV });
+  }
 
   const tracker = beadsTracker(service);
   const journal = openJournal(join(dataDir, "forge.db"));
@@ -72,6 +76,7 @@ export async function fixture(tickets: PlanTicket[]) {
       profile: await loadProfile(service),
       settings: { ...settings, limits: { ...settings.limits, ...limits } },
       role: await loadRole("executor"),
+      verifier: await loadRole("verifier"),
       dataDir,
       epicId: ids.epic!,
       runId: "test-run",
@@ -84,22 +89,44 @@ export async function fixture(tickets: PlanTicket[]) {
   return { ids, tracker, journal, orchestrator, git, epicBranch };
 }
 
-/** An agent scripted by the test. `act` does the "work" and may override parts of the result. */
+/** The verifier verdict (design 11.3) as an agent result. */
+export function verdict(
+  req: AgentRequest,
+  value: "accepted" | "rejected",
+  reasonCode: string | null = null,
+  findings: { file?: string; note: string }[] = [],
+): Partial<AgentResult> {
+  const ticket = /^Ticket (\S+):/m.exec(req.task)![1];
+  return { resultJson: { ticket, verdict: value, reason_code: reasonCode, findings } };
+}
+
+type Act = (req: AgentRequest, call: number) => Promise<Partial<AgentResult> | void>;
+
+/**
+ * An agent scripted by the test. `act` is the executor: it does the "work" and may
+ * override parts of the result. `verify` is the verifier; it accepts unless scripted otherwise.
+ */
 export function fakeAdapter(
-  act: (req: AgentRequest, call: number) => Promise<Partial<AgentResult> | void>,
-): ProviderAdapter & { requests: AgentRequest[] } {
+  act: Act,
+  verify: Act = async () => {},
+): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[] } {
   const requests: AgentRequest[] = [];
+  const reviews: AgentRequest[] = [];
   return {
     requests,
+    reviews,
     async run(req) {
-      requests.push(req);
-      const override = (await act(req, requests.length)) ?? {};
+      const isVerifier = req.role.id === "verifier";
+      const calls = isVerifier ? reviews : requests;
+      calls.push(req);
+      const override = (await (isVerifier ? verify : act)(req, calls.length)) ?? {};
       return {
         status: "done",
         summary: "done",
         model: "fake",
         usage: { tokensIn: 100, tokensOut: 50, tokensCache: 0, durationS: 1 },
         logPath: req.logPath,
+        ...(isVerifier ? verdict(req, "accepted") : {}),
         ...override,
       };
     },
