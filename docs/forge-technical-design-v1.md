@@ -192,6 +192,8 @@ A crashed agent is handled with the beads lease, not with a mechanism of our own
 
 A gate result is always a machine-readable record: gate, verdict, reason code, link to the evidence (log, test report). Reason codes form a closed dictionary in the platform repository, for example `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL`, `E2E_FAIL`, `COVERAGE_LOW`, `MUTATION_LOW`, `TEST_WEAKENED`, `OUT_OF_SCOPE_PATH`, `CONTRACT_BREAK`, `INVARIANT_VIOLATION`, `MIGRATION_FAIL`, `SECRET_FOUND`, `CRITERIA_NOT_MET`, `MERGE_CONFLICT`, `BUDGET_EXCEEDED`, `SPEC_CONTRADICTION`, `AGENT_CRASH`, `LIMIT_HIT`. A new code is added through the slow loop.
 
+Gate 6 outcomes. Only a verdict in the fixed format (11.3) that names the ticket and says "accepted" passes the gate. A rejection carries one of the reason codes listed in the verifier's output schema (`schemas/verifier-verdict.json`; a subset of the dictionary: `CRITERIA_NOT_MET`, `TEST_WEAKENED`, `SECRET_FOUND`, proposed); the ticket becomes Returned, the attempt counter is incremented and the findings are saved as evidence for the executor's next attempt. A verifier call that gives no valid verdict (agent crash, timeout, a result that does not match the schema, a reason code outside the schema) is never an acceptance and is not an attempt, because the executor's work was not judged: the gate result is a failure with `AGENT_CRASH` (`BUDGET_EXCEEDED` for a timeout), the ticket stays In review and is verified again without the executor, and such calls are counted together with agent crashes, so after 3 in a row (proposed) the ticket goes to Blocked. An account limit during verification leaves the ticket In review and stops the run. A ticket found In review on start is verified again from its committed ticket branch; it is never merged without a verdict. The verifier has read-only tools, and the orchestrator resets the working folder and the ticket branch to the verified commit after every verifier call, so nothing the verifier changes can reach the epic branch.
+
 ## 7. Quality
 
 ### 7.1 Gherkin scenarios
@@ -392,6 +394,8 @@ interface AgentResult {
   logPath: string;
 }
 ```
+
+A role's `output_schema` is a JSON Schema file in `schemas/` of the platform repository. The adapter asks the provider to return `resultJson` in that schema (Claude Code: the `--json-schema` option of headless mode, the `structured_output` field of its JSON result); the orchestrator still checks the value before acting on it. The role's neutral tools are the only tools of the session (Claude Code: `--tools`); the verifier has only `read`.
 
 This is the only module that imports anything provider-specific. In V1 it launches Claude Code in headless mode inside the agent's container with the token of the assigned account.
 
