@@ -386,8 +386,12 @@ interface ProviderAdapter {
   limitState(account: AccountHandle): Promise<{ available: boolean; resetsAt?: string }>;
 }
 
+interface AccountHandle { id: string; tokenFile: string }
+
 interface AgentResult {
   status: "done" | "failed" | "needs_human" | "limit" | "crash";
+  // With "limit": a used-up limit window, or a token the provider refuses (needs a human).
+  limit?: { reason: "exhausted" | "rejected"; resetsAt?: string };
   summary: string;
   resultJson: unknown;          // validated against the role's output_schema
   usage: { tokensIn?: number; tokensOut?: number; tokensCache?: number; durationS: number };
@@ -395,9 +399,13 @@ interface AgentResult {
 }
 ```
 
-A role's `output_schema` is a JSON Schema file in `schemas/` of the platform repository. The adapter asks the provider to return `resultJson` in that schema (Claude Code: the `--json-schema` option of headless mode, the `structured_output` field of its JSON result); the orchestrator still checks the value before acting on it. The role's neutral tools are the only tools of the session (Claude Code: `--tools`); the verifier has only `read`.
+A role's `output_schema` is a JSON Schema file in `schemas/` of the platform repository. The adapter asks the provider to return `resultJson` in that schema (Claude Code: the `--json-schema` option of headless mode, the `structured_output` field of its JSON result); the orchestrator still checks the value before acting on it. The role's neutral tools are the only tools of the session (Claude Code: `--tools`); the verifier has only `read`. A role with no writing tool also gets its worktree mounted read-only (12.1).
 
 This is the only module that imports anything provider-specific. In V1 it launches Claude Code in headless mode inside the agent's container with the token of the assigned account.
+
+Account pool (`src/accounts.ts`, provider-neutral; FR-14 to FR-16). An account is a token file `<id>.token` with 600 permissions in `accounts/` of the data folder; adding a file adds an account. The pool hands out, in turn, the accounts that can serve a call. A call that ends with `limit` and the reason `exhausted` takes its account out of rotation until `resetsAt`, or for `accounts.limit_pause_minutes` of the platform settings (60, proposed) when the provider gave no reset time. The reason `rejected` (the provider refuses the token, or the token file is unusable) takes the account out until a human replaces the token file. When no account can serve, the pool answers with the earliest reset time, so the orchestrator can wait and resume by itself, or says that every token is rejected and a human is needed. Pauses and rejections are stored without tokens in `accounts/state.json` and survive a restart. A container lives for one call, so an account has no settings folder to keep between calls.
+
+Claude Code specifics. The adapter passes the token in `CLAUDE_CODE_OAUTH_TOKEN` to the container of the call only, and reads the result from the `stream-json` output of headless mode. An API error 401 or 403 is `rejected`; a 429 or a message about a usage or rate limit is `exhausted` (the wording on an exhausted subscription: to verify). The reset time is taken from the undocumented `rate_limit_event` of the stream, from the windows marked as rejected (to verify on an exhausted account); without the event the default pause applies. `limitState` is not implemented: the limit state cannot be asked without spending a call (to verify), so what is known arrives with call results and is kept by the pool.
 
 ### 11.3 Role results
 
@@ -433,7 +441,7 @@ Budget:       60 min
 
 ### 12.1 Sandbox
 
-- One container per agent with its worktree mounted, its own database and ports. No access to the Docker socket, to other worktrees or to the data folder.
+- One container per agent with its worktree mounted, its own database and ports. For a role with no writing tool (the verifier) the worktree is mounted read-only. No access to the Docker socket, to other worktrees or to the data folder.
 - Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
   - Containers attach only to a Docker network without a route out (`--internal`): no direct connections and no external DNS. The only exit is one shared HTTP proxy container, which serves the hosts listed in `sandbox.network.allow` of the platform settings (exact names; https on port 443, http on port 80) and refuses the rest. Containers get the proxy through the standard `HTTPS_PROXY` and `HTTP_PROXY` variables, so git works over https only.
@@ -451,6 +459,13 @@ Budget:       60 min
 | Limits | Can the remaining subscription limit be read in advance, and is token usage reported per call? | Scheduler, cost journal |
 | Headless login | Does token login work in a container without a browser, and how long does the token live? | Account pool, VPS readiness |
 | Terms | Do Anthropic's terms allow long automation on an organization subscription and several subscriptions? | The whole account pool approach |
+
+Partial result of the limits and headless login checks (2026-12-19, Claude Code 2.1.352):
+
+- Every call reports its token usage, notional price and model in the result record, on a subscription too.
+- The `stream-json` output carries an undocumented `rate_limit_event` after a model call: utilisation, status and reset time of the five-hour and seven-day windows. So the limit state is known after each call, not in advance. Being undocumented it can disappear; nothing may depend on it without a fallback.
+- Not observed yet: the output of a call on an exhausted subscription (to verify).
+- In the sandbox image an invalid token gives a normal result record with API error 401, also when the worktree is mounted read-only. Not checked in this pass: a call with a valid token in the container, and the token lifetime.
 
 Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git remote):
 
