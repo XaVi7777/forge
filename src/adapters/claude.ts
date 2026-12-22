@@ -1,0 +1,103 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { readToken } from "../accounts.ts";
+import type { AgentRequest, AgentResult, ProviderAdapter } from "../adapter.ts";
+import type { Sandbox } from "../sandbox.ts";
+
+/** Neutral role tools -> Claude Code tools. */
+const TOOLS: Record<string, string[]> = {
+  read: ["Read", "Glob", "Grep"],
+  files: ["Read", "Edit", "Write", "Glob", "Grep"],
+  shell: ["Bash"],
+  git: ["Bash"],
+};
+
+export interface ClaudeAdapterOptions {
+  sandbox: Sandbox;
+}
+
+/**
+ * When the exhausted limit window resets, from the `rate_limit_event` of the stream.
+ * The event is undocumented (seen on Claude Code 2.1.352) and its shape on an
+ * exhausted account is assumed, not observed (to verify). Without it the reset
+ * time is unknown and the pool falls back to its default pause.
+ */
+function resetsAt(events: any[]): string | undefined {
+  const info = events.findLast((e) => e?.type === "rate_limit_event")?.rate_limit_info;
+  if (!info) return undefined;
+  const windows: any[] = Object.values(info.unifiedWindows ?? {});
+  // Several exhausted windows (five hours, seven days): the account is back when the last one resets.
+  const seconds = [...windows, info].filter((w) => w?.status === "rejected" && Number.isFinite(w.resetsAt)).map((w) => w.resetsAt);
+  return seconds.length ? new Date(Math.max(...seconds) * 1000).toISOString() : undefined;
+}
+
+/**
+ * Runs Claude Code in headless mode inside the sandbox, on a subscription.
+ * An account's file holds the token from `claude setup-token`. It is the only
+ * credential the agent gets, so an API key on the host can never override the
+ * subscription (FR-17), and it reaches only the container of its own call (design 12.1).
+ */
+export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
+  return {
+    async run(req: AgentRequest): Promise<AgentResult> {
+      const base = { model: req.model, logPath: req.logPath };
+      let token: string;
+      try {
+        token = readToken(req.account);
+      } catch (e) {
+        // An unusable token file needs a human, like a token the provider refuses.
+        return { ...base, status: "limit", limit: { reason: "rejected" }, summary: (e as Error).message, usage: { durationS: 0 } };
+      }
+      const tools = [...new Set(req.role.tools.flatMap((t) => TOOLS[t] ?? []))];
+      const started = Date.now();
+      const r = await opts.sandbox.run(
+        req.workdir,
+        // The stream carries the same result record as `--output-format json`, plus the limit events.
+        ["claude", "-p", req.task, "--output-format", "stream-json", "--verbose", "--model", req.model,
+         "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
+         // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
+         "--tools", tools.join(","),
+         ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
+        // A role with no writing tool cannot change the worktree by any other means either (FR-29).
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, readOnly: req.role.tools.every((t) => t === "read") },
+      );
+      const durationS = Math.round((Date.now() - started) / 1000);
+      await mkdir(dirname(req.logPath), { recursive: true });
+      await writeFile(req.logPath, r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : ""));
+
+      if (r.timedOut) return { ...base, status: "failed", summary: "timed out", usage: { durationS } };
+
+      const events: any[] = r.stdout.split("\n").flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return [];
+        }
+      });
+      const out = events.findLast((e) => e?.type === "result");
+      if (!out) return { ...base, status: "crash", summary: `no result (exit ${r.code})`, usage: { durationS } };
+      const u = out.usage ?? {};
+      const usage = {
+        tokensIn: u.input_tokens,
+        tokensOut: u.output_tokens,
+        tokensCache: (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+        apiPriceUsd: out.total_cost_usd,
+        durationS,
+      };
+      const model = Object.keys(out.modelUsage ?? {})[0] ?? req.model;
+      const summary = String(out.result ?? "");
+      if (out.is_error) {
+        // A refused token: only a human can fix the account.
+        if ([401, 403].includes(out.api_error_status)) {
+          return { ...base, model, status: "limit", limit: { reason: "rejected" }, summary, usage };
+        }
+        // The wording of an exhausted subscription is assumed (to verify).
+        if (out.api_error_status === 429 || /usage limit|rate limit/i.test(summary)) {
+          return { ...base, model, status: "limit", limit: { reason: "exhausted", resetsAt: resetsAt(events) }, summary, usage };
+        }
+        return { ...base, model, status: "failed", summary, usage };
+      }
+      return { ...base, model, status: "done", summary, resultJson: out.structured_output, usage };
+    },
+  };
+}

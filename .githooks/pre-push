@@ -1,0 +1,15 @@
+#!/bin/sh
+# Git flow guard (CLAUDE.md, section Git): main and dev change only through pull requests.
+# The first push that creates the branch on the remote is allowed.
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/dev)
+      if [ "$remote_sha" != "$zero" ]; then
+        echo "Refused: '${remote_ref#refs/heads/}' changes only through a pull request." >&2
+        status=1
+      fi ;;
+  esac
+done
+exit $status

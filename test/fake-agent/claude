@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake Claude Code. Reports what it was given so tests can check the sandbox.
+# Prints the records of `--output-format stream-json` the adapter reads.
+limit_event() { # status, reset of the five-hour window, reset of the seven-day window
+  printf '{"type":"rate_limit_event","rate_limit_info":{"status":"%s","resetsAt":%s,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":%s,"status":"%s"},"seven_day":{"utilization":0.4,"resetsAt":%s,"status":"allowed"}}}}\n' "$1" "$2" "$2" "$1" "$3"
+}
+case "$*" in
+  *HANG*) sleep 600 ;;
+  *BADTOKEN*) echo '{"type":"result","is_error":true,"api_error_status":401,"result":"Failed to authenticate"}'; exit 1 ;;
+  *LIMIT_WITH_RESET*)
+    limit_event rejected 4102444800 4102790400
+    echo '{"type":"result","is_error":true,"api_error_status":429,"result":"Usage limit reached"}'; exit 1 ;;
+  *LIMIT_NO_RESET*) echo '{"type":"result","is_error":true,"api_error_status":null,"result":"Claude usage limit reached"}'; exit 1 ;;
+  *BROKEN*) echo '{"type":"result","is_error":true,"api_error_status":500,"result":"Internal error"}'; exit 1 ;;
+esac
+echo "made in the container" > made-by-agent.txt
+echo '{"type":"system","subtype":"init"}'
+limit_event allowed 4102444800 4102790400
+printf '{"type":"result","is_error":false,"result":"token=%s key=%s args=%s","usage":{"input_tokens":1,"output_tokens":2},"total_cost_usd":0.01,"modelUsage":{"fake-model":{}}}\n' \
+  "${CLAUDE_CODE_OAUTH_TOKEN:-none}" "${ANTHROPIC_API_KEY:-none}" "$(echo "$*" | tr -d '"\\')"

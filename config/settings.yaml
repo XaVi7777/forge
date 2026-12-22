@@ -1,0 +1,47 @@
+# Platform defaults. Numbers here are proposals (spec section 6) and change without code edits.
+
+limits:
+  attempts: 3          # failed attempts before a ticket is blocked (FR-23)
+  crashes: 3           # agent crashes in a row before a ticket is blocked
+  ticket_minutes: 60   # time budget of one attempt; a project profile can override it
+  parallel: 4          # tickets worked on by agents at the same time (proposed); the merge queue runs beside them
+
+# The beads lease of a ticket in progress (design section 5). Beads fixes its lifetime at 5 minutes.
+lease:
+  heartbeat_seconds: 60        # how often the lease is refreshed while the ticket is worked on (proposed)
+  reclaim_grace_seconds: 60    # a lease must be expired this long before its ticket returns to the queue (proposed)
+  poll_seconds: 30             # how often a run that waits for such a lease looks again (proposed)
+
+# The account pool (FR-15, FR-16).
+accounts:
+  limit_pause_minutes: 60   # proposed; how long an account rests after a limit when the provider does not say when it resets
+
+# Model tier -> provider model. The only place that names models (FR-13).
+models:
+  strong: opus
+  standard: sonnet
+  cheap: haiku
+
+# The container agents and gate commands run in (design 12.1).
+# The image is built from docker/agent by `npm run agent-image`; keep the tag in step with package.json.
+sandbox:
+  image: forge-agent:1
+  memory: 4g           # proposed
+  cpus: 2              # proposed
+  # The only hosts a container can reach, by exact name: https on 443, http on 80.
+  # Everything else is closed, including DNS and direct connections.
+  network:
+    proxy_image: node:24-alpine   # runs docker/proxy/proxy.cjs; any image with node
+    allow:
+      - registry.npmjs.org    # package registry
+      - github.com            # git host, over https
+      - api.anthropic.com     # provider: model calls of Claude Code
+
+# Ticket gate: profile commands in order, with the reason code of a failure.
+# A command missing from the project profile is skipped.
+ticket_gate:
+  - { command: install, reason: BUILD_FAIL }
+  - { command: build, reason: BUILD_FAIL }
+  - { command: typecheck, reason: TYPE_ERROR }
+  - { command: lint, reason: LINT }
+  - { command: test, reason: UNIT_FAIL }

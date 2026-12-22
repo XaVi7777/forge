@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ticket", "verdict", "reason_code", "findings"],
+  "properties": {
+    "ticket": { "type": "string" },
+    "verdict": { "enum": ["accepted", "rejected"] },
+    "reason_code": { "enum": [null, "CRITERIA_NOT_MET", "TEST_WEAKENED", "SECRET_FOUND"] },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["note"],
+        "properties": {
+          "scenario": { "type": "string" },
+          "file": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

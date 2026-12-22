@@ -1,0 +1,447 @@
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { AccountPool, Acquired } from "./accounts.ts";
+import type { AccountHandle, AgentResult, ProviderAdapter } from "./adapter.ts";
+import type { Profile, RepoProfile, RoleSpec, Settings } from "./config.ts";
+import { ticketGate } from "./gate.ts";
+import type { Journal } from "./journal.ts";
+import type { Sandbox } from "./sandbox.ts";
+import type { Ticket, Tracker } from "./tracker.ts";
+import { DIFF_FILE, parseVerdict, verifierTask } from "./verifier.ts";
+import type { Workspace } from "./workspace.ts";
+
+export interface OrchestratorDeps {
+  tracker: Tracker;
+  journal: Journal;
+  adapter: ProviderAdapter;
+  /** The accounts the agent calls are made on (FR-14). */
+  pool: AccountPool;
+  /** Where the gate commands run. */
+  sandbox: Sandbox;
+  workspace: Workspace;
+  profile: Profile;
+  settings: Settings;
+  /** The executor role. */
+  role: RoleSpec;
+  /** The verifier role. */
+  verifier: RoleSpec;
+  dataDir: string;
+  epicId: string;
+  runId: string;
+  log?: (message: string) => void;
+  /** Waits for the moment the paused accounts are back at (FR-16). Tests replace the real wait. */
+  sleepUntil?: (at: Date) => Promise<void>;
+}
+
+/** Why no account can serve a call now. */
+type Unserved = Exclude<Acquired, { status: "ok" }>;
+
+const MAX_TIMER_MS = 2 ** 31 - 1; // a longer timer fires at once
+
+/**
+ * What a step ended with. `idle`: nothing is running and nothing can be started. `waiting`: the only
+ * work left is held by a lease that has not run out yet. `paused`: the step waited until an account
+ * was back from its limit. `accounts_rejected`: work is left, but the token of every account is
+ * rejected. The rest is what happened to one ticket; `queued` means the verifier accepted it and it
+ * entered the merge queue, `limit` that it went back to wait for an account.
+ */
+export type StepOutcome =
+  | "idle" | "waiting" | "paused" | "accounts_rejected"
+  | "limit" | "queued" | "closed" | "returned" | "blocked" | "released" | "unverified";
+
+export interface RunSummary {
+  closed: number;
+  blocked: number;
+  /** Why the run stopped: nothing left to take, or work is left and a human must replace the account tokens. */
+  stopped: "idle" | "accounts_rejected";
+}
+
+/**
+ * The outer loop of a run (FR-1). Several tickets at a time go through the executor, the ticket gate
+ * and the verifier; accepted tickets reach the epic branch through the merge queue, one at a time
+ * per repository (FR-19). All state lives in the tracker, git and the journal, so a new process
+ * continues where the old one stopped (FR-2, FR-3).
+ */
+export function createOrchestrator(deps: OrchestratorDeps) {
+  const { tracker, journal, adapter, pool, sandbox, workspace, profile, settings, role, verifier, dataDir, epicId, runId } = deps;
+  const log = deps.log ?? (() => {});
+  const sleepUntil = deps.sleepUntil ?? (async (at) => void (await sleep(Math.min(at.getTime() - Date.now(), MAX_TIMER_MS))));
+  const timeoutMs = (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000;
+
+  /**
+   * The tickets this process is working on right now, and the repository of those in the merge queue.
+   * Not state: after a restart it is empty, and the ticket statuses say what to continue.
+   */
+  const running = new Map<string, { merging?: string; done: Promise<{ id: string; outcome: StepOutcome }> }>();
+  let setup: Promise<void> | undefined;
+
+  function repoOf(ticket: Ticket): RepoProfile {
+    const label = ticket.labels.find((l) => l.startsWith("repo:"))?.slice("repo:".length);
+    const repo = label ? profile.repos.find((r) => r.id === label) : profile.repos.length === 1 ? profile.repos[0] : undefined;
+    if (!repo) throw new Error(`Ticket ${ticket.id}: cannot tell its repository (label repo:<id>)`);
+    return repo;
+  }
+
+  async function task(ticket: Ticket): Promise<string> {
+    const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
+    if (ticket.description) parts.push("", ticket.description);
+    if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
+    const reason = ticket.metadata.last_reason;
+    if (reason) {
+      parts.push("", `The previous attempt was returned with the reason code ${reason}.`);
+      const evidence = ticket.metadata.last_evidence;
+      if (typeof evidence === "string") {
+        const text = await readFile(evidence, "utf8").catch(() => "");
+        if (text) parts.push("End of the evidence:", text.slice(-4000));
+      }
+    }
+    return parts.join("\n");
+  }
+
+  async function sendBack(ticket: Ticket, attempt: number, reason: string, evidence?: string): Promise<StepOutcome> {
+    await tracker.setMetadata(ticket.id, { attempts: attempt, last_reason: reason, last_evidence: evidence ?? null });
+    const blocked = attempt >= settings.limits.attempts;
+    await tracker.setStatus(ticket.id, blocked ? "blocked" : "returned");
+    log(`${ticket.id} ${blocked ? "blocked" : "returned"}: ${reason} (attempt ${attempt})`);
+    return blocked ? "blocked" : "returned";
+  }
+
+  function journalCall(
+    spec: RoleSpec, ticketId: string, repo: RepoProfile, account: AccountHandle, attempt: number, started: Date, result: AgentResult,
+    outcome: "ok" | "fail" | "crash" | "limit", reason: string | null,
+  ): void {
+    journal.agentCall({
+      run_id: runId, epic_id: epicId, ticket_id: ticketId, repo: repo.id, role: spec.id, model: result.model,
+      account_id: account.id, attempt, started_at: started.toISOString(), duration_s: result.usage.durationS,
+      tokens_in: result.usage.tokensIn ?? null, tokens_out: result.usage.tokensOut ?? null,
+      tokens_cache: result.usage.tokensCache ?? null, api_price_usd: result.usage.apiPriceUsd ?? null,
+      outcome, reason_code: reason,
+    });
+  }
+
+  /**
+   * Gate 6 for a ticket in review (FR-21). Only a valid "accepted" verdict lets the ticket into the merge queue.
+   * A rejection returns it to the executor. A call that gives no verdict (crash, timeout, invalid
+   * result) leaves the ticket in review to be verified again and counts as a crash, not as an attempt:
+   * the executor's work was not judged. Without an account, or when the account hits its limit, the
+   * ticket stays in review until an account can serve (FR-15).
+   */
+  async function verify(id: string, account: AccountHandle | undefined): Promise<StepOutcome> {
+    if (!account) {
+      log(`${id} stays in review: no account can serve now`);
+      return "limit";
+    }
+    const ticket = await tracker.get(id);
+    const repo = repoOf(ticket);
+    const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
+    const { workdir, commit, diff } = await workspace.review(repo, id);
+    if (!diff) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
+    log(`${id} in review (attempt ${attempt})`);
+
+    await writeFile(join(workdir, DIFF_FILE), diff);
+    const started = new Date();
+    const result = await adapter.run({
+      workdir,
+      role: verifier,
+      task: verifierTask(verifier, ticket),
+      modelTier: verifier.model_tier,
+      model: settings.models[verifier.model_tier],
+      account,
+      timeoutMs,
+      logPath: join(dataDir, "logs", `${id}-${started.getTime()}-verifier.log`),
+    });
+    pool.report(account, result);
+    // The verifier is read-only: whatever it did to the working folder or the branch is dropped.
+    await rm(join(workdir, DIFF_FILE), { force: true });
+    await workspace.restore(repo, id, commit);
+
+    const verdict = result.status === "done" ? parseVerdict(result.resultJson, id, verifier) : null;
+    if (result.status === "limit") {
+      journalCall(verifier, id, repo, account, attempt, started, result, "limit", "LIMIT_HIT");
+      log(`${id} stays in review: account limit`);
+      return "limit";
+    }
+    const at = new Date().toISOString();
+    if (!verdict) {
+      const reason = result.status === "failed" && result.usage.durationS * 1000 >= timeoutMs ? "BUDGET_EXCEEDED" : "AGENT_CRASH";
+      journalCall(verifier, id, repo, account, attempt, started, result, result.status === "crash" ? "crash" : "fail", reason);
+      journal.gateResult({ run_id: runId, ticket_id: id, gate: 6, verdict: "fail", reason_code: reason, evidence_path: result.logPath, at });
+      const crashes = Number(ticket.metadata.crashes ?? 0) + 1;
+      await tracker.setMetadata(id, { crashes, last_reason: reason, last_evidence: null });
+      if (crashes >= settings.limits.crashes) {
+        await tracker.setStatus(id, "blocked");
+        log(`${id} blocked: no verdict, ${reason} x${crashes}`);
+        return "blocked";
+      }
+      log(`${id} stays in review: no verdict, ${reason} (${crashes})`);
+      return "unverified";
+    }
+
+    journalCall(verifier, id, repo, account, attempt, started, result, "ok", null);
+    if (Number(ticket.metadata.crashes ?? 0) > 0) await tracker.setMetadata(id, { crashes: 0 });
+    const evidence = join(dataDir, "evidence", `${id}-${attempt}-verdict.json`);
+    await mkdir(join(dataDir, "evidence"), { recursive: true });
+    await writeFile(evidence, JSON.stringify(verdict, null, 2));
+    const accepted = verdict.verdict === "accepted";
+    journal.gateResult({
+      run_id: runId, ticket_id: id, gate: 6, verdict: accepted ? "pass" : "fail", reason_code: verdict.reason_code,
+      evidence_path: evidence, at,
+    });
+    if (!accepted) return sendBack(ticket, attempt, verdict.reason_code!, evidence);
+
+    await tracker.setStatus(id, "merge_queue");
+    log(`${id} accepted, in the merge queue`);
+    return "queued";
+  }
+
+  /**
+   * Gate 7 for a ticket in the merge queue (FR-19, FR-52): its branch becomes one commit on top of the
+   * fresh epic branch, the ticket gate runs again on that, and the epic branch moves to the commit.
+   * A conflict or a red gate returns the ticket to the executor. A ticket that a dead orchestrator
+   * merged but did not close is only closed.
+   */
+  async function merge(id: string): Promise<StepOutcome> {
+    const ticket = await tracker.get(id);
+    const repo = repoOf(ticket);
+    const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
+    const gate7 = (verdict: "pass" | "fail", reason: string | null, evidence: string | null) =>
+      journal.gateResult({
+        run_id: runId, ticket_id: id, gate: 7, verdict, reason_code: reason, evidence_path: evidence, at: new Date().toISOString(),
+      });
+
+    const { workdir, state } = await workspace.rebase(repo, id, `${id}: ${ticket.title}`);
+    if (state === "conflict") {
+      gate7("fail", "MERGE_CONFLICT", null);
+      return sendBack(ticket, attempt, "MERGE_CONFLICT");
+    }
+    if (state === "rebased") {
+      const gate = await ticketGate(
+        sandbox, workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}-merge.log`), timeoutMs,
+      );
+      if (gate.verdict === "fail") {
+        gate7("fail", gate.reasonCode, gate.evidencePath);
+        return sendBack(ticket, attempt, gate.reasonCode!, gate.evidencePath);
+      }
+      await workspace.merge(repo, id);
+      gate7("pass", null, gate.evidencePath);
+    } else {
+      const last = journal.gateResults(id).at(-1);
+      if (last?.gate !== 7 || last.verdict !== "pass") gate7("pass", null, null);
+    }
+
+    await workspace.cleanup(repo, id);
+    const totals = journal.ticketTotals(id);
+    await tracker.setMetadata(id, { tokens: totals.tokens, api_price_usd: totals.api_price_usd, agent_calls: totals.calls });
+    await tracker.close(id, String(ticket.metadata.report ?? "") || "done");
+    log(`${id} closed`);
+    return "closed";
+  }
+
+  /**
+   * One attempt of the executor at a ticket this process has claimed, up to the ticket gate (gate 5),
+   * then the review. The lease of the claim is refreshed for as long as the attempt runs (design section 5).
+   */
+  async function execute(ticket: Ticket, account: AccountHandle): Promise<StepOutcome> {
+    const id = ticket.id;
+    const beat = setInterval(() => void tracker.heartbeat(id).catch(() => {}), settings.lease.heartbeat_seconds * 1000);
+    try {
+      const outcome = await attemptTicket(ticket, account);
+      if (outcome !== "in_review") return outcome;
+    } finally {
+      clearInterval(beat);
+    }
+    const next = pool.acquire();
+    return verify(id, next.status === "ok" ? next.account : undefined);
+  }
+
+  async function attemptTicket(ticket: Ticket, account: AccountHandle): Promise<StepOutcome | "in_review"> {
+    const id = ticket.id;
+    const repo = repoOf(ticket);
+    const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
+    const workdir = await workspace.prepare(repo, id);
+    log(`${id} in progress: ${ticket.title} (attempt ${attempt})`);
+
+    const started = new Date();
+    const result = await adapter.run({
+      workdir,
+      role,
+      task: await task(ticket),
+      modelTier: role.model_tier,
+      model: settings.models[role.model_tier],
+      account,
+      timeoutMs,
+      logPath: join(dataDir, "logs", `${id}-${started.getTime()}.log`),
+    });
+    pool.report(account, result);
+    const overBudget = result.status === "failed" && result.usage.durationS * 1000 >= timeoutMs;
+    const callReason =
+      result.status === "crash" ? "AGENT_CRASH"
+      : result.status === "limit" ? "LIMIT_HIT"
+      : overBudget ? "BUDGET_EXCEEDED"
+      : result.status === "failed" ? "CRITERIA_NOT_MET"
+      : null;
+    journalCall(
+      role, id, repo, account, attempt, started, result,
+      result.status === "done" ? "ok" : result.status === "failed" ? "fail" : result.status, callReason,
+    );
+
+    if (!(await tracker.heartbeat(id))) {
+      // The lease ran out and the ticket was taken back: it is no longer this process's to decide.
+      log(`${id} dropped: the lease was lost during the attempt`);
+      return "released";
+    }
+    if (result.status === "limit") {
+      await tracker.release(id);
+      log(`${id} released: account limit`);
+      return "limit";
+    }
+    if (result.status === "crash") {
+      // A crash is not an attempt, but a ticket that keeps killing its agent must not loop forever.
+      const crashes = Number(ticket.metadata.crashes ?? 0) + 1;
+      await tracker.setMetadata(id, { crashes, last_reason: "AGENT_CRASH", last_evidence: null });
+      if (crashes >= settings.limits.crashes) {
+        await tracker.setStatus(id, "blocked");
+        log(`${id} blocked: AGENT_CRASH x${crashes}`);
+        return "blocked";
+      }
+      await tracker.release(id);
+      log(`${id} released after an agent crash (${crashes})`);
+      return "released";
+    }
+    // Only crashes in a row count.
+    if (Number(ticket.metadata.crashes ?? 0) > 0) await tracker.setMetadata(id, { crashes: 0 });
+    if (result.status === "failed") return sendBack(ticket, attempt, callReason!);
+
+    await workspace.commit(repo, id, `${id}: ${ticket.title}`);
+    if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
+
+    const gate = await ticketGate(
+      sandbox, workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}.log`), timeoutMs,
+    );
+    journal.gateResult({
+      run_id: runId, ticket_id: id, gate: 5, verdict: gate.verdict, reason_code: gate.reasonCode,
+      evidence_path: gate.evidencePath, at: new Date().toISOString(),
+    });
+    if (gate.verdict === "fail") return sendBack(ticket, attempt, gate.reasonCode!, gate.evidencePath);
+
+    // The executor's report is kept for the closing note; the verifier never sees it.
+    await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
+    await tracker.setStatus(id, "in_review");
+    return "in_review";
+  }
+
+  /**
+   * Starts everything that can start now, from the ticket statuses alone: the merge queue of each
+   * repository, reviews, then executors for returned and ready tickets up to the parallel limit.
+   * Tickets in progress that this process does not hold belong to an orchestrator that died (FR-3);
+   * they return to the queue when their lease has run out. `lease`: such a lease is still being waited for.
+   * Agent work starts only with an account from the pool, taken before the ticket is claimed, so a ticket
+   * is not taken and given back in a loop while no account can serve; `unserved` says why none could.
+   */
+  async function schedule(): Promise<{ lease: boolean; unserved?: Unserved }> {
+    const tickets = await tracker.list(epicId);
+    const idle = tickets.filter((t) => !running.has(t.id));
+    const start = (id: string, work: () => Promise<StepOutcome>, merging?: string) =>
+      running.set(id, { merging, done: work().then((outcome) => ({ id, outcome })) });
+
+    for (const t of idle.filter((t) => t.status === "merge_queue")) {
+      const repo = repoOf(t).id;
+      if (![...running.values()].some((r) => r.merging === repo)) start(t.id, () => merge(t.id), repo);
+    }
+
+    let unserved: Unserved | undefined;
+    const account = (): AccountHandle | undefined => {
+      const got = unserved ?? pool.acquire();
+      if (got.status === "ok") return got.account;
+      unserved = got;
+      return undefined;
+    };
+    const free = () => settings.limits.parallel - [...running.values()].filter((r) => !r.merging).length;
+    for (const t of idle.filter((t) => t.status === "in_review")) {
+      if (free() <= 0) break;
+      const on = account();
+      if (!on) break;
+      start(t.id, () => verify(t.id, on));
+    }
+    for (const t of idle.filter((t) => t.status === "returned")) {
+      if (free() <= 0) break;
+      const on = account();
+      if (!on) break;
+      // Through the queue, so that the ticket is claimed with a lease like any other.
+      await tracker.setStatus(t.id, "open");
+      if (await tracker.claim(t.id)) start(t.id, () => execute(t, on));
+    }
+
+    const orphans = idle.filter((t) => t.status === "in_progress").map((t) => t.id);
+    const back = await tracker.reclaim(orphans, settings.lease.reclaim_grace_seconds);
+    for (const id of back) log(`${id} recovered to the queue: its lease ran out`);
+
+    if (free() > 0) {
+      for (const id of await tracker.ready(epicId)) {
+        if (free() <= 0) break;
+        const ticket = tickets.find((t) => t.id === id);
+        if (!ticket || running.has(id)) continue;
+        const on = account();
+        if (!on) break;
+        if (await tracker.claim(id)) start(id, () => execute(ticket, on));
+      }
+    }
+    const held = orphans.filter((id) => !back.includes(id));
+    if (free() <= 0 || held.length === 0) return { lease: false, unserved };
+    log(`waiting for the lease of ${held.join(", ")} to run out`);
+    return { lease: true, unserved };
+  }
+
+  /**
+   * Starts what can start and waits for the next thing to happen: a ticket of this process
+   * reaches an outcome, or it is time to look again at a lease that is being waited for. When work is
+   * left but no account can serve it, the tickets in work and the merge queue settle first; then the
+   * step waits until the earliest account is back (FR-16), or reports that there is nothing to wait for.
+   */
+  async function step(): Promise<StepOutcome> {
+    await (setup ??= tracker.setup());
+    const { lease: waiting, unserved } = await schedule();
+    if (running.size === 0 && unserved) {
+      if (unserved.status === "rejected") {
+        log(`the tokens of all accounts were rejected (${unserved.accounts.join(", ")}): a human must replace the token files`);
+        return "accounts_rejected";
+      }
+      log(`all accounts are paused: waiting until ${unserved.until.toISOString()}`);
+      await sleepUntil(unserved.until);
+      return "paused";
+    }
+    if (running.size === 0 && !waiting) return "idle";
+
+    let timer: NodeJS.Timeout | undefined;
+    const tick = new Promise<{ id?: string; outcome: StepOutcome }>((resolve) => {
+      if (waiting) timer = setTimeout(() => resolve({ outcome: "waiting" }), settings.lease.poll_seconds * 1000);
+    });
+    try {
+      const { id, outcome } = await Promise.race([tick, ...[...running.values()].map((r) => r.done)]);
+      if (id) running.delete(id);
+      return outcome;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Works until nothing is left to do, through the pauses of the account pool. The only other end:
+   * work is left and the token of every account is rejected.
+   */
+  async function run(): Promise<RunSummary> {
+    const summary: RunSummary = { closed: 0, blocked: 0, stopped: "idle" };
+    for (;;) {
+      const outcome = await step();
+      if (outcome === "closed") summary.closed++;
+      if (outcome === "blocked") summary.blocked++;
+      if (outcome === "idle" || outcome === "accounts_rejected") {
+        summary.stopped = outcome;
+        return summary;
+      }
+    }
+  }
+
+  return { step, run };
+}

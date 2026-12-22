@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { claudeAdapter } from "../src/adapters/claude.ts";
+import type { AccountHandle } from "../src/adapter.ts";
+import type { RoleSpec } from "../src/config.ts";
+import { exec, execOk } from "../src/exec.ts";
+import { ticketGate } from "../src/gate.ts";
+import { dockerSandbox } from "../src/sandbox.ts";
+
+const IMAGE = "forge-fake-agent:test";
+const ALLOWED = "registry.npmjs.org";
+const LIMITS = { image: IMAGE, memory: "512m", cpus: 1, network: { proxy_image: "node:24-alpine", allow: [ALLOWED] } };
+const OTHER_ALLOW = "forge-test.invalid";
+const ROLE: RoleSpec = { id: "executor", goal: "g", model_tier: "standard", tools: ["files", "shell"], instructions: [] };
+
+async function tempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), "forge-sandbox-"));
+}
+
+/** An account with its own token file; the token is `<id>-token`. */
+async function account(id = "test", mode = 0o600): Promise<AccountHandle> {
+  const tokenFile = join(await tempDir(), `${id}.token`);
+  await writeFile(tokenFile, `${id}-token\n`);
+  await chmod(tokenFile, mode);
+  return { id, tokenFile };
+}
+
+async function request(workdir: string, task: string, timeoutMs = 60_000) {
+  return { workdir, role: ROLE, task, modelTier: "standard" as const, model: "sonnet", account: await account(), timeoutMs, logPath: join(workdir, "..", `${Date.now()}.log`) };
+}
+
+/** Names of the proxy containers that serve exactly this allowlist. */
+async function proxies(allow: string): Promise<string[]> {
+  const out = await execOk("docker", ["ps", "-a", "--filter", `label=forge.allow=${allow}`, "--format", "{{.Names}}"]);
+  return out.split("\n").filter(Boolean);
+}
+
+/** Runs a script with node in the sandbox and returns what it printed. */
+async function inSandbox(sandbox: Awaited<ReturnType<typeof dockerSandbox>>, script: string, flags: string[] = []): Promise<string> {
+  const r = await sandbox.run(await tempDir(), ["node", ...flags, "-e", script], { timeoutMs: 60_000 });
+  return r.stdout.trim() + r.stderr.trim();
+}
+
+/** Sends a raw request line to the proxy from the sandbox and prints the status line of the answer. */
+const viaProxy = (requestLine: string) => `
+  const p = new URL(process.env.HTTPS_PROXY);
+  const s = require("net").connect(p.port, p.hostname, () => s.write("${requestLine} HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n"));
+  s.once("data", (d) => { console.log(String(d).split("\\r\\n")[0]); s.destroy(); });
+  s.on("error", (e) => console.log(e.code));`;
+
+before(async () => {
+  await execOk("docker", ["build", "-q", "-t", IMAGE, join(import.meta.dirname, "fake-agent")]);
+});
+
+after(async () => {
+  for (const name of [...(await proxies(ALLOWED)), ...(await proxies(OTHER_ALLOW))]) {
+    await exec("docker", ["rm", "--force", name]);
+    await exec("docker", ["network", "rm", name]);
+  }
+});
+
+test("the agent runs in a container: sees the worktree and the token, not the host", async () => {
+  process.env.ANTHROPIC_API_KEY = "must-not-leak";
+  const root = await tempDir();
+  const workdir = join(root, "work");
+  await execOk("mkdir", [workdir]);
+  await writeFile(join(root, "outside.txt"), "host only");
+
+  const sandbox = await dockerSandbox(LIMITS);
+  const adapter = claudeAdapter({ sandbox });
+  const result = await adapter.run(await request(workdir, "do the ticket"));
+
+  assert.equal(result.status, "done");
+  assert.match(result.summary, /token=test-token /);
+  assert.match(result.summary, /key=none /, "an API key must not reach the agent (FR-17)");
+  assert.match(result.summary, /Bash/, "the shell tool is allowed");
+  assert.equal(result.model, "fake-model");
+  assert.equal(result.usage.tokensOut, 2);
+  assert.equal(await readFile(join(workdir, "made-by-agent.txt"), "utf8"), "made in the container\n");
+
+  const probe = await sandbox.run(workdir, ["sh", "-c", `ls ${join(root, "outside.txt")} /var/run/docker.sock`]);
+  assert.notEqual(probe.code, 0, "nothing outside the worktree is mounted");
+  assert.doesNotMatch(probe.stdout, /outside\.txt|docker\.sock/);
+});
+
+test("a role without a writing tool gets the worktree read-only", async () => {
+  const workdir = await tempDir();
+  await writeFile(join(workdir, "code.txt"), "the diff");
+  const sandbox = await dockerSandbox(LIMITS);
+  const adapter = claudeAdapter({ sandbox });
+  const result = await adapter.run({ ...(await request(workdir, "judge the ticket")), role: { ...ROLE, id: "verifier", tools: ["read"] } });
+
+  assert.equal(result.status, "done", "the agent itself still runs");
+  await assert.rejects(readFile(join(workdir, "made-by-agent.txt")), "the agent could not write into the worktree");
+
+  const probe = await sandbox.run(workdir, ["sh", "-c", "cat code.txt && echo changed > code.txt"], { readOnly: true });
+  assert.match(probe.stdout, /the diff/);
+  assert.notEqual(probe.code, 0);
+  assert.equal(await readFile(join(workdir, "code.txt"), "utf8"), "the diff");
+});
+
+test("a timed out agent is reported as failed and its container is removed", async () => {
+  const workdir = await tempDir();
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(workdir, "HANG", 3_000));
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.summary, "timed out");
+  const left = await execOk("docker", ["ps", "-aq", "--filter", `ancestor=${IMAGE}`]);
+  assert.equal(left.trim(), "");
+});
+
+test("each call gets the token of its own account and no other", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const [first, second] = [await account("first"), await account("second")];
+  const workdir = await tempDir();
+  const viaFirst = await adapter.run({ ...(await request(workdir, "one")), account: first });
+  const viaSecond = await adapter.run({ ...(await request(workdir, "two")), account: second });
+
+  assert.match(viaFirst.summary, /token=first-token /);
+  assert.doesNotMatch(viaFirst.summary, /second-token/);
+  assert.match(viaSecond.summary, /token=second-token /);
+  assert.doesNotMatch(viaSecond.summary, /first-token|args=.*second-token/, "nor is the token in the arguments");
+});
+
+test("a rejected token is told apart from a limit: it needs a human", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(await tempDir(), "BADTOKEN"));
+  assert.equal(result.status, "limit", "no attempt of the ticket is spent");
+  assert.deepEqual(result.limit, { reason: "rejected" });
+  assert.match(result.summary, /authenticate/);
+});
+
+test("an exhausted limit carries the reset time when the provider reports one", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const withReset = await adapter.run(await request(await tempDir(), "LIMIT_WITH_RESET"));
+  assert.equal(withReset.status, "limit");
+  assert.deepEqual(withReset.limit, { reason: "exhausted", resetsAt: "2100-01-01T00:00:00.000Z" });
+
+  const withoutReset = await adapter.run(await request(await tempDir(), "LIMIT_NO_RESET"));
+  assert.equal(withoutReset.status, "limit");
+  assert.deepEqual(withoutReset.limit, { reason: "exhausted", resetsAt: undefined });
+});
+
+test("an ordinary provider error is a failure, not a limit", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(await tempDir(), "BROKEN"));
+  assert.equal(result.status, "failed");
+  assert.equal(result.limit, undefined);
+});
+
+test("a token file readable by others is refused and the agent does not start", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const workdir = await tempDir();
+  const result = await adapter.run({ ...(await request(workdir, "do the ticket")), account: await account("open", 0o644) });
+  assert.equal(result.status, "limit");
+  assert.deepEqual(result.limit, { reason: "rejected" });
+  assert.match(result.summary, /600/);
+  assert.doesNotMatch(result.summary, /open-token/);
+  await assert.rejects(readFile(join(workdir, "made-by-agent.txt")));
+});
+
+test("a missing image is reported before the run starts", async () => {
+  await assert.rejects(dockerSandbox({ ...LIMITS, image: "forge-no-such-image:0" }), /forge-no-such-image:0/);
+});
+
+test("the ticket gate runs its commands in the sandbox", async () => {
+  const workdir = await tempDir();
+  const evidence = join(await tempDir(), "gate.log");
+  const steps = [{ command: "test", reason: "UNIT_FAIL" }];
+  const sandbox = await dockerSandbox(LIMITS);
+
+  const inContainer = await ticketGate(sandbox, workdir, { test: "test -f /.dockerenv" }, steps, evidence, 60_000);
+  assert.equal(inContainer.verdict, "pass");
+  const red = await ticketGate(sandbox, workdir, { test: "echo broken; exit 1" }, steps, evidence, 60_000);
+  assert.equal(red.reasonCode, "UNIT_FAIL");
+  assert.match(await readFile(evidence, "utf8"), /broken/);
+  assert.equal((await exec("docker", ["ps", "-aq", "--filter", `ancestor=${IMAGE}`])).stdout.trim(), "");
+});
+
+test("an allowed host is reachable from the sandbox through the proxy", async () => {
+  const sandbox = await dockerSandbox(LIMITS);
+  const fetched = await inSandbox(sandbox, `fetch("https://${ALLOWED}/-/ping").then((r) => console.log("status", r.status))`, ["--use-env-proxy"]);
+  assert.equal(fetched, "status 200");
+  assert.match(await inSandbox(sandbox, viaProxy(`CONNECT ${ALLOWED}:443`)), / 200 /);
+  const vars = await inSandbox(sandbox, `const e = process.env; console.log(e.HTTPS_PROXY === e.https_proxy && e.HTTP_PROXY === e.http_proxy && e.HTTPS_PROXY === e.HTTP_PROXY, e.NO_PROXY, e.no_proxy)`);
+  assert.equal(vars, "true localhost,127.0.0.1 localhost,127.0.0.1");
+});
+
+test("the proxy refuses everything that is not on the allowlist", async () => {
+  const sandbox = await dockerSandbox(LIMITS);
+  for (const requestLine of [
+    "CONNECT example.com:443",
+    "CONNECT 1.1.1.1:443",
+    `CONNECT ${ALLOWED}:22`,
+    "GET http://example.com/",
+    "GET /",
+  ]) {
+    assert.match(await inSandbox(sandbox, viaProxy(requestLine)), / 403 /, requestLine);
+  }
+  const fetched = await inSandbox(sandbox, `fetch("https://example.com/").then((r) => console.log("status", r.status), () => console.log("refused"))`, ["--use-env-proxy"]);
+  assert.equal(fetched, "refused");
+});
+
+test("the sandbox has no way out besides the proxy", async () => {
+  const sandbox = await dockerSandbox(LIMITS);
+  const direct = await inSandbox(sandbox, `
+    const s = require("net").connect(443, "1.1.1.1", () => { console.log("CONNECTED"); s.destroy(); });
+    s.setTimeout(5000, () => { console.log("timeout"); s.destroy(); });
+    s.on("error", (e) => console.log(e.code));`);
+  assert.match(direct, /^(ENETUNREACH|EHOSTUNREACH|timeout)$/);
+  const dns = await inSandbox(sandbox, `require("dns").lookup("example.com", (e, a) => console.log(e ? "no dns" : a))`);
+  assert.equal(dns, "no dns");
+});
+
+test("the proxy does not listen outside the sandbox network", async () => {
+  await (await dockerSandbox(LIMITS)).run(await tempDir(), ["true"]);
+  const [proxy] = await proxies(ALLOWED);
+  const ip = (await execOk("docker", ["inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", proxy!])).trim();
+  assert.match(ip, /^\d+\.\d+\.\d+\.\d+$/);
+  const ports = (await execOk("docker", ["port", proxy!])).trim();
+  assert.equal(ports, "", "no port is published on the host");
+  const outside = await exec("docker", ["run", "--rm", "node:24-alpine", "node", "-e", `
+    const s = require("net").connect(3128, "${ip}", () => { console.log("CONNECTED"); s.destroy(); });
+    s.on("error", (e) => console.log(e.code));`]);
+  assert.equal(outside.stdout.trim(), "ECONNREFUSED");
+});
+
+test("one proxy is shared, recreated when it is gone, and nothing else is left behind", async () => {
+  const first = await dockerSandbox(LIMITS);
+  const second = await dockerSandbox(LIMITS);
+  const workdir = await tempDir();
+  const parallel = await Promise.all([first, second, first].map((s) => s.run(workdir, ["true"])));
+  assert.deepEqual(parallel.map((r) => r.code), [0, 0, 0]);
+  const [proxy, ...extra] = await proxies(ALLOWED);
+  assert.ok(proxy);
+  assert.deepEqual(extra, []);
+
+  // As after a restart of Docker or the machine: the proxy is stopped, then gone.
+  await execOk("docker", ["stop", "-t", "0", proxy]);
+  assert.match(await inSandbox(first, viaProxy(`CONNECT ${ALLOWED}:443`)), / 200 /);
+  await execOk("docker", ["rm", "--force", proxy]);
+  await execOk("docker", ["network", "rm", proxy]);
+  assert.match(await inSandbox(second, viaProxy(`CONNECT ${ALLOWED}:443`)), / 200 /);
+
+  assert.deepEqual(await proxies(ALLOWED), [proxy]);
+  const attached = await execOk("docker", ["network", "inspect", "--format", "{{range .Containers}}{{.Name}} {{end}}", proxy]);
+  assert.equal(attached.trim(), proxy, "only the proxy stays on the sandbox network");
+});
+
+test("an idle proxy of another allowlist is removed", async () => {
+  const other = await dockerSandbox({ ...LIMITS, network: { ...LIMITS.network, allow: [OTHER_ALLOW] } });
+  await other.run(await tempDir(), ["true"]);
+  const [stale] = await proxies(OTHER_ALLOW);
+  assert.ok(stale);
+
+  await dockerSandbox(LIMITS);
+  assert.deepEqual(await proxies(OTHER_ALLOW), []);
+  assert.notEqual((await exec("docker", ["network", "inspect", stale])).code, 0, "its network is removed too");
+});
+
+test("containers left by a dead orchestrator of the data folder are removed on start; the proxy and other data folders are untouched", async () => {
+  const [mine, theirs] = [await tempDir(), await tempDir()];
+  const containers = async (dataDir: string) =>
+    (await execOk("docker", ["ps", "-q", "--filter", `label=forge.data=${dataDir}`])).split("\n").filter(Boolean);
+  const started = async (dataDir: string) => {
+    for (let i = 0; i < 100 && (await containers(dataDir)).length === 0; i++) await sleep(100);
+    return containers(dataDir);
+  };
+
+  // The agents of two orchestrators, each on its own data folder; then the first orchestrator dies.
+  const dead = await dockerSandbox(LIMITS, { dataDir: mine });
+  const neighbour = await dockerSandbox(LIMITS, { dataDir: theirs });
+  const workdir = await tempDir();
+  const leftover = dead.run(workdir, ["sleep", "600"], { timeoutMs: 120_000 });
+  const foreign = neighbour.run(await tempDir(), ["sleep", "600"], { timeoutMs: 120_000 });
+  try {
+    assert.equal((await started(mine)).length, 1);
+    const [other] = await started(theirs);
+    assert.ok(other);
+    const [proxy] = await proxies(ALLOWED);
+    assert.ok(proxy);
+
+    const fresh = await dockerSandbox(LIMITS, { dataDir: mine });
+
+    assert.deepEqual(await containers(mine), [], "nothing of the dead orchestrator keeps writing to its worktrees");
+    assert.deepEqual(await containers(theirs), [other]);
+    assert.deepEqual(await proxies(ALLOWED), [proxy]);
+    assert.equal((await execOk("docker", ["inspect", "--format", "{{.State.Status}}", proxy])).trim(), "running");
+    assert.equal((await fresh.run(workdir, ["true"])).code, 0, "the new orchestrator works in the same worktree");
+  } finally {
+    await dockerSandbox(LIMITS, { dataDir: theirs });
+    await dockerSandbox(LIMITS, { dataDir: mine });
+    await Promise.all([leftover, foreign]);
+  }
+  assert.deepEqual(await containers(theirs), []);
+});

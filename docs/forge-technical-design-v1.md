@@ -53,6 +53,7 @@ Rules for working with several repositories:
 
 - An agent pushes only to its own ticket branch. Only the orchestrator has rights to the other branches, and only a human to `main` and `dev`. This is enforced by branch protection in GitHub.
 - One merge queue per repository. Before merging, the ticket branch is rebased onto the fresh epic branch, and the ticket gate and the related e2e scenarios run again.
+  - The queue takes one ticket at a time, the longest waiting first. The ticket's commits are first made one commit, so only its net change meets the epic branch; that commit is rebased, checked, and the epic branch is fast-forwarded to it. Moving the epic branch is therefore a single step, and one ticket is one commit.
 - If the epic branch turns red after a merge, the orchestrator reverts the last squash commit and returns the ticket to work with a reason code.
 - The first epic of any product is the scaffold. It creates the repositories, CI, compose, an empty database schema and a "walking skeleton" on which one end-to-end test passes.
 - The epic branch regularly pulls `dev` (once a day, proposed) so that the acceptance PR does not end up in conflict.
@@ -173,7 +174,23 @@ Handling of a blocked ticket: first the architect-planner tries to replan it (sp
 
 Statuses in beads. New and Ready are both `open`; Ready is not stored but computed by `bd ready` (no open blockers). In progress is `in_progress`, Blocked is the built-in `blocked`, Closed is `closed`. In review, Merge queue and Returned are custom statuses (`in_review`, `merge_queue`, `returned`) of the `wip` category, which keeps them out of the ready list. The orchestrator claims every ticket under its own single actor name, because beads lets only the claiming actor close a ticket; the executor's identity and account go into the ticket metadata and the event journal.
 
-A crashed agent is handled with the beads lease, not with a mechanism of our own. A claim carries a lease (5 minutes by default). The orchestrator refreshes it with `bd heartbeat` while the agent's container is alive and reporting progress. When the lease goes stale, `bd reclaim` returns the ticket to Ready; the orchestrator kills the container and keeps the branch. A crash does not increment the attempt counter, but crashes are counted separately: after 3 crashes in a row (proposed) the ticket goes to Blocked with the reason code `AGENT_CRASH`, so a ticket that keeps killing its agent cannot loop forever.
+A crashed agent is handled with the beads lease, not with a mechanism of our own. A claim carries a lease (5 minutes by default). The orchestrator refreshes it with `bd heartbeat` while the agent's container is alive and reporting progress. When the lease goes stale, `bd reclaim` returns the ticket to Ready; the orchestrator kills the container and keeps the branch. A crash does not increment the attempt counter, but crashes are counted separately: after 3 crashes in a row (proposed) the ticket goes to Blocked with the reason code `AGENT_CRASH`, so a ticket that keeps killing its agent cannot loop forever. Any agent call on the ticket that did not crash resets the count.
+
+How the lease is used (beads 1.4.0, checked on 2026-12-19):
+
+- Only a ticket in `in_progress` has a lease, and only if it was taken with a claim: a plain status change to `in_progress` gives none, and `bd reclaim` never touches such a ticket. So a Returned ticket is taken through `open` and a claim, like a Ready one.
+- The lease lasts 5 minutes; no setting for it was found (to verify). The orchestrator refreshes it every 60 seconds (proposed, `lease.heartbeat_seconds`) for the whole attempt: the executor call and the ticket gate. The provider adapter reports no progress during a call, so the heartbeat means "the orchestrator that holds the ticket is alive", not "the agent is making progress"; a hung agent is stopped by the time budget of the attempt.
+- A ticket in `in_progress` that the running orchestrator does not hold belongs to an orchestrator that died. It is reclaimed, by its id, once its lease has been expired for 60 seconds (proposed, `lease.reclaim_grace_seconds`). So after a kill such tickets continue within about 6 minutes; the rest of the epic does not wait, and a second orchestrator started by mistake does not take tickets from a live one. A run that has nothing else to do looks again every 30 seconds (proposed, `lease.poll_seconds`).
+- After its agent call the orchestrator checks with one more heartbeat that it still holds the ticket. If the lease was lost (for example the machine slept), the result is dropped and the ticket goes the way of a dead holder's.
+- In review and Merge queue have no lease and need none: a ticket found in these statuses on start is continued at once, from the ticket branch. This is safe because a data folder has one orchestrator at a time (below).
+
+One orchestrator per data folder (FR-2). On start the orchestrator takes a lock in the data folder: an exclusive SQLite transaction on the file `orchestrator.lock`, held for the life of the process. A second orchestrator started on the same data folder is refused with an error before it touches anything. The operating system drops the lock when its process dies, so a killed orchestrator leaves no stale lock and nothing is cleaned up by hand. The lock relies on file locking of the local file system; a data folder on a network file system is not supported (to verify if ever needed).
+
+Containers of a dead orchestrator. A container can outlive the orchestrator that started it and keep writing into a worktree that the next attempt reuses. Every sandbox container carries the label `forge.data=<data folder>`. A starting orchestrator, once it holds the lock and so knows it is alone, removes all containers with the label of its data folder before any work; containers of other data folders and the shared proxy (12.1) are not touched. A ticket branch keeps only what was committed, as after any crash.
+
+Parallel work. The orchestrator works on up to `limits.parallel` tickets at a time (4, proposed); a ticket holds its place from the executor's start to the verifier's verdict. Until the scheduler measures resources and account headroom (FR-10, FR-12), this setting stands in for those two ceilings. The merge queue runs beside the agents and does not take a place. The orchestrator keeps no list of work in memory that it needs after a restart: on every pass it reads the ticket statuses and starts what they call for.
+
+Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the pool (11.2) before every agent call, executor and verifier alike, reports the result of the call back to the pool and writes the account id into the event journal. For an executor the account is taken before the ticket is claimed, so a ticket is not claimed and given back in a loop while no account can serve. A call that ends with `limit` is not an attempt: the executor's ticket goes back to Ready, the verifier's stays In review, and the work continues on the other accounts. When the pool answers that every account is paused, no agent work starts; the tickets in work and the merge queue settle, then the orchestrator sleeps until the earliest reset time and continues by itself. The pause lives in the pool state, so an orchestrator restarted during the wait goes on waiting until the same moment. A wait is looked at again only when it ends or a ticket in work settles: an account that comes back earlier than announced is not noticed before that. The run stops because of accounts in one case only: work is left and the token of every account is rejected. It then ends with the outcome `accounts_rejected` and names the accounts whose token files a human must replace. The orchestrator sets no ceiling on simultaneous calls per account and does not look at window utilisation; `limits.parallel` is the only ceiling (section 13).
 
 ## 6. Gates
 
@@ -191,6 +208,10 @@ A crashed agent is handled with the beads lease, not with a mechanism of our own
 | 10 | Release | Release branch, merge into `main`, tag | Human | Outside V1 |
 
 A gate result is always a machine-readable record: gate, verdict, reason code, link to the evidence (log, test report). Reason codes form a closed dictionary in the platform repository, for example `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL`, `E2E_FAIL`, `COVERAGE_LOW`, `MUTATION_LOW`, `TEST_WEAKENED`, `OUT_OF_SCOPE_PATH`, `CONTRACT_BREAK`, `INVARIANT_VIOLATION`, `MIGRATION_FAIL`, `SECRET_FOUND`, `CRITERIA_NOT_MET`, `MERGE_CONFLICT`, `BUDGET_EXCEEDED`, `SPEC_CONTRADICTION`, `AGENT_CRASH`, `LIMIT_HIT`. A new code is added through the slow loop.
+
+Gate 6 outcomes. Only a verdict in the fixed format (11.3) that names the ticket and says "accepted" passes the gate. A rejection carries one of the reason codes listed in the verifier's output schema (`schemas/verifier-verdict.json`; a subset of the dictionary: `CRITERIA_NOT_MET`, `TEST_WEAKENED`, `SECRET_FOUND`, proposed); the ticket becomes Returned, the attempt counter is incremented and the findings are saved as evidence for the executor's next attempt. A verifier call that gives no valid verdict (agent crash, timeout, a result that does not match the schema, a reason code outside the schema) is never an acceptance and is not an attempt, because the executor's work was not judged: the gate result is a failure with `AGENT_CRASH` (`BUDGET_EXCEEDED` for a timeout), the ticket stays In review and is verified again without the executor, and such calls are counted together with agent crashes, so after 3 in a row (proposed) the ticket goes to Blocked. An account limit during verification leaves the ticket In review; it is verified on another account, or after the wait for a reset (section 5). A ticket found In review on start is verified again from its committed ticket branch; it is never merged without a verdict. The verifier has read-only tools, and the orchestrator resets the working folder and the ticket branch to the verified commit after every verifier call, so nothing the verifier changes can reach the epic branch. The diff is given to the verifier as a file in its working folder (`.forge-review.diff`), not inside the task, because a task has a size limit; the file is removed with that reset and never committed. The diff holds the ticket's own changes: from the point where the ticket branch last met the epic branch.
+
+Gate 7 outcomes. A conflict during the rebase fails the gate with `MERGE_CONFLICT`; a red ticket gate on the rebased branch fails it with the reason code of the failed command. In both cases nothing reaches the epic branch, the ticket becomes Returned and the attempt counter is incremented. After a conflict the next attempt starts over from the fresh epic branch; after a red gate it continues on the rebased branch. A ticket found in Merge queue on start goes through the gate again without the executor or the verifier. If the epic branch already contains the ticket's commit (the orchestrator died between the merge and the close), the ticket is only closed.
 
 ## 7. Quality
 
@@ -384,8 +405,12 @@ interface ProviderAdapter {
   limitState(account: AccountHandle): Promise<{ available: boolean; resetsAt?: string }>;
 }
 
+interface AccountHandle { id: string; tokenFile: string }
+
 interface AgentResult {
   status: "done" | "failed" | "needs_human" | "limit" | "crash";
+  // With "limit": a used-up limit window, or a token the provider refuses (needs a human).
+  limit?: { reason: "exhausted" | "rejected"; resetsAt?: string };
   summary: string;
   resultJson: unknown;          // validated against the role's output_schema
   usage: { tokensIn?: number; tokensOut?: number; tokensCache?: number; durationS: number };
@@ -393,7 +418,13 @@ interface AgentResult {
 }
 ```
 
+A role's `output_schema` is a JSON Schema file in `schemas/` of the platform repository. The adapter asks the provider to return `resultJson` in that schema (Claude Code: the `--json-schema` option of headless mode, the `structured_output` field of its JSON result); the orchestrator still checks the value before acting on it. The role's neutral tools are the only tools of the session (Claude Code: `--tools`); the verifier has only `read`. A role with no writing tool also gets its worktree mounted read-only (12.1).
+
 This is the only module that imports anything provider-specific. In V1 it launches Claude Code in headless mode inside the agent's container with the token of the assigned account.
+
+Account pool (`src/accounts.ts`, provider-neutral; FR-14 to FR-16). An account is a token file `<id>.token` with 600 permissions in `accounts/` of the data folder; adding a file adds an account. The pool hands out, in turn, the accounts that can serve a call. A call that ends with `limit` and the reason `exhausted` takes its account out of rotation until `resetsAt`, or for `accounts.limit_pause_minutes` of the platform settings (60, proposed) when the provider gave no reset time. The reason `rejected` (the provider refuses the token, or the token file is unusable) takes the account out until a human replaces the token file. When no account can serve, the pool answers with the earliest reset time, so the orchestrator can wait and resume by itself, or says that every token is rejected and a human is needed. Pauses and rejections are stored without tokens in `accounts/state.json` and survive a restart. A container lives for one call, so an account has no settings folder to keep between calls.
+
+Claude Code specifics. The adapter passes the token in `CLAUDE_CODE_OAUTH_TOKEN` to the container of the call only, and reads the result from the `stream-json` output of headless mode. An API error 401 or 403 is `rejected`; a 429 or a message about a usage or rate limit is `exhausted` (the wording on an exhausted subscription: to verify). The reset time is taken from the undocumented `rate_limit_event` of the stream, from the windows marked as rejected (to verify on an exhausted account); without the event the default pause applies. `limitState` is not implemented: the limit state cannot be asked without spending a call (to verify), so what is known arrives with call results and is kept by the pool.
 
 ### 11.3 Role results
 
@@ -429,11 +460,16 @@ Budget:       60 min
 
 ### 12.1 Sandbox
 
-- One container per agent with its worktree mounted, its own database and ports. No access to the Docker socket, to other worktrees or to the data folder.
+- One container per agent with its worktree mounted, its own database and ports. For a role with no writing tool (the verifier) the worktree is mounted read-only. No access to the Docker socket, to other worktrees or to the data folder.
+- Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
+  - Containers attach only to a Docker network without a route out (`--internal`): no direct connections and no external DNS. The only exit is one shared HTTP proxy container, which serves the hosts listed in `sandbox.network.allow` of the platform settings (exact names; https on port 443, http on port 80) and refuses the rest. Containers get the proxy through the standard `HTTPS_PROXY` and `HTTP_PROXY` variables, so git works over https only.
+  - The proxy and its network are created on demand, named after their configuration, shared by parallel containers and left running between runs; a proxy of an older configuration is removed once no container uses it.
+  - Containers on the sandbox network can reach each other, and on Linux possibly services the host binds to all interfaces (to verify).
 - Git credentials: a token limited to the product repositories, with push allowed by branch protection only to `ticket/*`.
 - Product secrets come from an env file on the machine with 600 permissions and are passed to containers as environment variables. They never enter the agent's prompt, the logs or the reports. A secret scanner runs on every diff and on the data folder.
 - The provider token of an account is mounted only into the containers of agents assigned to that account.
+- Every container is labelled with the data folder of its orchestrator, which removes the containers a dead predecessor left behind (section 5).
 
 ### 12.2 Manual checks before development
 
@@ -444,6 +480,13 @@ Budget:       60 min
 | Headless login | Does token login work in a container without a browser, and how long does the token live? | Account pool, VPS readiness |
 | Terms | Do Anthropic's terms allow long automation on an organization subscription and several subscriptions? | The whole account pool approach |
 
+Partial result of the limits and headless login checks (2026-12-19, Claude Code 2.1.352):
+
+- Every call reports its token usage, notional price and model in the result record, on a subscription too.
+- The `stream-json` output carries an undocumented `rate_limit_event` after a model call: utilisation, status and reset time of the five-hour and seven-day windows. So the limit state is known after each call, not in advance. Being undocumented it can disappear; nothing may depend on it without a fallback.
+- Not observed yet: the output of a call on an exhausted subscription (to verify).
+- In the sandbox image an invalid token gives a normal result record with API error 401, also when the worktree is mounted read-only. Not checked in this pass: a call with a valid token in the container, and the token lifetime.
+
 Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git remote):
 
 - Dolt is the only storage backend. There is no JSONL sync branch; state is pushed to the git remote as `refs/dolt/data`, plus the helper branch `__dolt_remote_info__`.
@@ -452,6 +495,7 @@ Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git r
 - Decision: one beads database with a single writer, the orchestrator. Agents never write to beads or sync it.
 - Also checked and usable as is: plan import from a JSON graph (`bd create --graph`: epic, tickets, dependencies, labels, acceptance criteria, metadata), graph validation (`bd swarm validate`: cycles, waves, maximum parallelism), the ready list, custom statuses, ticket metadata for cost totals, the events journal, read-only mode, and `bd init --skip-agents --skip-hooks` for a clean service repository.
 - Not used: the built-in Linear sync of beads. It mirrors tickets into Linear, which FR-7 forbids.
+- Checked on 2026-12-19 for parallel work: simultaneous `bd` processes on one database are safe. 30 mixed calls at once (claim, update, heartbeat, list) all succeeded and no metadata write was lost; beads runs them one after another, about half a second each. The orchestrator therefore does not serialize its own `bd` calls. Git commands on one clone are serialized by the orchestrator.
 
 ### 12.3 Build stages
 
@@ -479,5 +523,6 @@ Decisions of 2026-12-18:
 - [ ] Results of the four manual checks (section 12.2) and who performs them.
 - [ ] Agree all numbers marked "(proposed)", including the model tiers by role.
 - [ ] Transport for Linear replies: webhook (needs a public address) or polling (works locally). Polling is assumed for V1.
+- [ ] Whether an account needs a ceiling on simultaneous calls and a utilisation threshold below 100% (FR-10, FR-15), so that parallel tickets do not exhaust one window at once. Today `limits.parallel` is the only ceiling and an account is used until it reports a limit (section 5).
 - [ ] Which off-the-shelf UI over beads to use for viewing tickets.
 - [ ] The correct English spelling of the trial project's name (written here as "Modul Steel").

@@ -1,0 +1,498 @@
+# Forge
+
+**English** · [Русский](README.ru.md)
+
+Forge is a platform for autonomous software development. It takes a product's PRD, requirements specification and design mockups, and builds the product from scratch: it audits the input, splits the work into 100-150 tickets, runs on its own for 3-4 days and delivers verified code as pull requests.
+
+A human takes part at two points: approving the plan before the run and accepting the result after it.
+
+> **Status: early development, build stage 2 of 6.** Forge can already take a ready set of tickets and turn them into merged, checked commits without a human: several tickets at a time, each through an executor agent, automatic checks, an independent verifier and a merge queue. It cannot yet plan the work from documents, talk to people through Linear or open pull requests. See [What works today](#what-works-today). Forge is the working name.
+
+## Contents
+
+- [Why](#why)
+- [How a full run works](#how-a-full-run-works)
+- [What works today](#what-works-today)
+- [Main parts](#main-parts)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [What happens to a ticket](#what-happens-to-a-ticket)
+- [Where the results are](#where-the-results-are)
+- [Stopping, restarting and limits](#stopping-restarting-and-limits)
+- [Configuration](#configuration)
+- [The sandbox](#the-sandbox)
+- [Known limitations](#known-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [V1 scope](#v1-scope)
+- [Roadmap](#roadmap)
+- [Documents](#documents)
+
+## Why
+
+AI agents write code well on the scale of one task and badly on the scale of one product: they lose context, agree with their own tests, weaken checks to get a green build, and stop when a limit runs out. Forge moves everything that must not depend on an agent's goodwill out of the agent:
+
+- **The outer loop belongs to a program, not to an agent.** The orchestrator owns the ticket queue, the state, the budgets and the merges. An agent gets one ticket and returns one result.
+- **Done is proven, not claimed.** A ticket is closed only when every item of its Definition of Done is confirmed automatically.
+- **Restrictions are enforced by the environment.** Git permissions, a sandbox and CI, not the text of a prompt.
+- **The author does not check their own work.** E2e tests are written from the acceptance criteria before the code; a separate verifier with a clean context gives the verdict.
+
+## How a full run works
+
+This is the target pipeline of V1: ten gates from documents to a release. Gates 5-7 are built; the rest is ahead.
+
+```mermaid
+flowchart LR
+  In["PRD, specification,<br/>mockups"] --> G1["1. Input audit"]
+  G1 --> G2["2. Plan<br/>(human approves)"]
+  G2 --> G3["3. Scaffold"]
+  G3 --> G4["4. E2e before code"]
+  G4 --> G5["5. Ticket"]
+  G5 --> G6["6. Verification"]
+  G6 --> G7["7. Merge queue"]
+  G7 -->|next ticket| G5
+  G7 --> G8["8. Epic regression<br/>and QA"]
+  G8 --> G9["9. Acceptance<br/>(human accepts)"]
+  G9 --> G10["10. Release<br/>(human)"]
+```
+
+1. **Input audit.** The researcher checks the documents for completeness and contradictions. Questions go to people before the run, not in the middle of it.
+2. **Plan.** The architect-planner prepares the architecture, the data model, API contracts, Gherkin scenarios and the ticket graph. A human approves the plan.
+3. **Scaffold.** A walking skeleton is created in empty repositories; every command of the project profile really passes.
+4. **E2e before code.** QA writes end-to-end tests from the scenarios. They must fail before the implementation.
+5. **Ticket.** An executor implements one ticket in its own branch, worktree and container.
+6. **Verification.** A separate agent checks the diff against the acceptance criteria.
+7. **Merge queue.** Rebase, repeat checks, one commit into the epic branch.
+8. **Epic.** Full regression, database invariants, mutation tests, exploratory QA in a real browser.
+9. **Acceptance.** A set of linked pull requests and a run report for a human.
+10. **Release.** Done by a human in V1.
+
+## What works today
+
+| Gate or part | State |
+|---|---|
+| 1. Input audit | Not built (stage 3) |
+| 2. Plan | Not built (stage 3). Tickets are written by hand as a plan file and loaded into beads |
+| 3. Scaffold | Not built (stage 3) |
+| 4. E2e before code | Not built (stage 3) |
+| 5. Ticket | **Works.** Executor in a container, then the project's own check commands |
+| 6. Verification | **Works**, on the ticket and its diff. Related e2e scenarios, rules and pitfalls are not verifier input yet |
+| 7. Merge queue | **Works.** Rebase onto the fresh epic branch, repeat checks, one commit per ticket. E2e scenarios are not re-run yet |
+| 8-10. Epic, acceptance, release | Not built (stages 4-5) |
+| Parallel tickets | **Works**, up to 4 at a time by default |
+| Restart recovery | **Works.** A killed run continues from the ticket statuses |
+| Account pool and limits | **Works** with a scripted agent; a really exhausted subscription has not been observed yet |
+| Sandbox with a closed network | **Works** |
+| Linear, pull requests, push to a remote | Not built |
+
+What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a toy Node.js library (three independent tickets and one depending on two of them) was closed in 2 minutes 12 seconds, every ticket on the first attempt, with Claude Sonnet as the executor and Claude Opus as the verifier, all in containers with the closed network. Returns, verifier rejections, merge conflicts and limit pauses are covered only by automated tests with a scripted agent.
+
+## Main parts
+
+| Part | What it does | Where |
+|---|---|---|
+| Orchestrator | Drives the run: takes tickets, starts agents, runs gates, merges, recovers after a restart. Knows nothing about the AI provider or the product's stack | `src/orchestrator.ts` |
+| Provider adapter | The only place with provider-specific code. V1 runs Claude Code in headless mode | `src/adapter.ts`, `src/adapters/claude.ts` |
+| Account pool | Subscription accounts as token files. Pauses an account on a limit, excludes one with a rejected token | `src/accounts.ts` |
+| Sandbox | One throwaway Docker container per agent call or check command, with a network allowlist | `src/sandbox.ts`, `docker/` |
+| Tracker | Tickets and dependencies in beads. Only the orchestrator writes to it | `src/tracker.ts` |
+| Workspace | Git: a clone per repository, a worktree and branch per ticket, the merge queue | `src/workspace.ts` |
+| Gates | The ticket gate (project check commands) and the verifier's verdict | `src/gate.ts`, `src/verifier.ts` |
+| Journal | Every agent call and gate result in SQLite | `src/journal.ts` |
+| Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
+| Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
+
+Planned and not built yet: the other five roles (researcher, architect-planner, plan reviewer, QA, analysis agent), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
+
+These repositories and folders take part in a run:
+
+- **Platform repository** — this one. The orchestrator, roles, settings.
+- **Product service repository** — a small git repository per product with the beads database (tickets) and the project profile `product.yaml`.
+- **Code repositories** — the product's code. Forge never writes to them directly: it works in its own clone.
+- **Data folder** — a folder on the machine for one product's runs: account tokens, clones, working copies, the journal, logs. Not a git repository.
+
+## Requirements
+
+| What | Version | Why |
+|---|---|---|
+| macOS or Linux | | Development runs on macOS, CI on Linux |
+| Node.js | 24 | Forge runs TypeScript directly, without a build step |
+| git | any recent | Clones, worktrees, merges |
+| [beads](https://github.com/gastownhall/beads) (`bd`) | 1.4.0 | Tickets. `brew install beads`, or the release archive |
+| Docker | 29 was used | Agents and checks run in containers |
+| Claude Code (`claude`) | 2.1.35x | Only to create a subscription token; agents use the copy inside the image |
+| A Claude subscription | | Agents run on subscriptions, not API keys |
+| Internet | | The agent reaches the npm registry, GitHub and the Anthropic API |
+
+Docker memory: every container is capped at 4 GB and four tickets run at once by default, so give Docker 16 GB or lower `limits.parallel`.
+
+## Installation
+
+```
+git clone https://github.com/XaVi7777/forge.git
+cd forge
+npm install          # dependencies; also enables the git hooks of this repository
+npm run agent-image  # builds the sandbox image forge-agent:1 (about 1 GB)
+```
+
+Check the installation (about 7 minutes; needs Docker running and internet):
+
+```
+npm run typecheck
+npm test
+```
+
+## Quick start
+
+The example builds a tiny Node.js library with three tickets. Paths are examples; any folders work.
+
+### 1. Create a data folder and add an account
+
+```
+mkdir -p ~/forge-data/accounts
+claude setup-token
+```
+
+Run `claude setup-token` in an ordinary terminal window: it opens a browser to log in and then prints a token that starts with `sk-ant-oat01-`. Save the whole token to a file and close its permissions:
+
+```
+pbpaste > ~/forge-data/accounts/claude.token   # after copying the token; on Linux paste it with an editor
+chmod 600 ~/forge-data/accounts/claude.token
+```
+
+Every `<id>.token` file in `accounts/` is one account; the file name is the account id in the journal. Forge refuses a token file that other users can read. Tokens never go to git, logs, prompts or reports.
+
+### 2. Prepare the code repository
+
+Any git repository with a `dev` branch. For the example:
+
+```
+mkdir -p ~/toy/code && cd ~/toy/code
+git init -b dev
+cat > package.json <<'EOF'
+{ "name": "toy-calc", "version": "0.0.1", "type": "module", "private": true, "scripts": { "test": "node --test" } }
+EOF
+echo "# toy-calc" > README.md
+git add -A && git commit -m init
+```
+
+### 3. Create the product service repository
+
+```
+mkdir -p ~/toy/service && cd ~/toy/service
+git init && git commit --allow-empty -m init
+bd init -p toy --skip-agents --skip-hooks
+```
+
+`-p toy` is the prefix of ticket ids (`toy-a1b`). The two `--skip` flags keep beads from installing its own agent instructions and git hooks: agents never touch beads, only the orchestrator does.
+
+### 4. Write the project profile
+
+`~/toy/service/product.yaml` says where the code is and how to check it:
+
+```yaml
+repos:
+  - id: app                       # used in paths and in the ticket label repo:app
+    url: /Users/me/toy/code       # a local path or a git URL the machine can clone
+    commands:                     # all optional; the ticket gate runs those that exist, in this order
+      install: "npm ci"
+      build: "npm run build"
+      typecheck: "npm run typecheck"
+      lint: "npm run lint"
+      test: "npm test"
+budgets:
+  ticket_minutes: 60              # optional: time budget of one attempt
+```
+
+For the example leave only `test: "npm test"` in `commands`. The commands run inside the sandbox container, in the ticket's working copy.
+
+### 5. Write the plan and load it into beads
+
+A plan is a JSON graph: one epic, its tickets, and the dependencies between them. `~/toy/plan.json`:
+
+```json
+{
+  "nodes": [
+    { "key": "epic", "title": "Toy calculator", "type": "epic" },
+    { "key": "add", "title": "Add function add(a, b)", "type": "task", "parent_key": "epic", "labels": ["repo:app"],
+      "description": "Create src/add.js exporting a named function add(a, b) that returns the sum of two numbers. It must throw a TypeError if either argument is not a finite number.",
+      "acceptance_criteria": "src/add.js exports add; add(2, 3) === 5; add('2', 3) throws TypeError; unit tests in test/add.test.js cover both; npm test passes." },
+    { "key": "mul", "title": "Add function multiply(a, b)", "type": "task", "parent_key": "epic", "labels": ["repo:app"],
+      "description": "Create src/multiply.js exporting a named function multiply(a, b) that returns the product of two numbers. It must throw a TypeError if either argument is not a finite number.",
+      "acceptance_criteria": "src/multiply.js exports multiply; multiply(4, 5) === 20; multiply(NaN, 1) throws TypeError; unit tests in test/multiply.test.js cover both; npm test passes." },
+    { "key": "calc", "title": "Add calculate(op, a, b)", "type": "task", "parent_key": "epic", "labels": ["repo:app"],
+      "description": "Create src/calculate.js exporting calculate(op, a, b) where op is 'add' or 'multiply'; it must delegate to the existing add and multiply functions and throw a RangeError for an unknown op.",
+      "acceptance_criteria": "calculate('add', 2, 3) === 5; calculate('multiply', 4, 5) === 20; calculate('pow', 1, 1) throws RangeError; unit tests in test/calculate.test.js; npm test passes." }
+  ],
+  "edges": [
+    { "from_key": "calc", "to_key": "add", "type": "blocks" },
+    { "from_key": "calc", "to_key": "mul", "type": "blocks" }
+  ]
+}
+```
+
+- `key` is a name used only inside this file.
+- `labels: ["repo:<id>"]` names the repository of the ticket. It can be left out when the profile has one repository.
+- An edge `{ "from_key": "calc", "to_key": "add" }` means that `calc` waits for `add` to be closed.
+- The executor sees the title, the description and the acceptance criteria. The verifier judges the diff against the same criteria, so write them as things that can be checked.
+
+Load it:
+
+```
+cd ~/toy/service
+bd create --graph ~/toy/plan.json --json
+```
+
+The answer lists the real ids, for example `"epic": "toy-hxn"`. `bd swarm validate <epic id>` checks the graph for cycles.
+
+### 6. Run
+
+```
+cd ~/path/to/forge
+npm run forge -- run --service ~/toy/service --data ~/forge-data --epic toy-hxn
+```
+
+| Option | Meaning |
+|---|---|
+| `--service` | The product service repository: beads and `product.yaml` |
+| `--data` | The data folder. One product per data folder; one orchestrator per data folder at a time |
+| `--epic` | The beads id of the epic to work on |
+
+The log shows every ticket step, and the last line is the result:
+
+```
+2026-12-22T07:13:06.938Z toy-2hg in progress: Add function add(a, b) (attempt 1)
+2026-12-22T07:13:28.498Z toy-2hg in review (attempt 1)
+2026-12-22T07:13:46.206Z toy-2hg accepted, in the merge queue
+2026-12-22T07:13:49.372Z toy-2hg closed
+...
+Stopped (idle): 3 closed, 0 blocked
+```
+
+### 7. Look at the result
+
+```
+git -C ~/forge-data/repos/app log --oneline epic/toy-hxn
+```
+
+One commit per ticket on the branch `epic/<epic id>`, in Forge's own clone. Your code repository is untouched; to take the result, fetch that branch from the clone:
+
+```
+cd ~/toy/code
+git fetch ~/forge-data/repos/app epic/toy-hxn:epic/toy-hxn
+```
+
+## What happens to a ticket
+
+```mermaid
+stateDiagram-v2
+  [*] --> Ready
+  Ready --> InProgress: claimed, account assigned
+  InProgress --> InReview: ticket gate is green
+  InProgress --> Returned: gate red, no changes, timeout
+  InProgress --> Ready: agent crash, account limit, lease expired
+  InReview --> MergeQueue: verifier accepts
+  InReview --> Returned: verifier rejects
+  MergeQueue --> Closed: rebased, gate green again, merged
+  MergeQueue --> Returned: conflict or red gate
+  Returned --> InProgress: next attempt, sees the reason
+  Returned --> Blocked: attempts used up
+  InProgress --> Blocked: crashes in a row
+  Closed --> [*]
+```
+
+1. **Ready.** A ticket is ready when every ticket it depends on is closed. Forge takes up to `limits.parallel` ready tickets at once.
+2. **In progress.** The ticket gets a branch `ticket/<id>` and its own working copy, cut from the epic branch. The executor (model tier `standard`) runs in a container that sees only this working copy. It writes code and tests and may run commands; it cannot use git. The orchestrator commits the result.
+3. **Ticket gate (gate 5).** The commands of the project profile run in a fresh container, in the order `install`, `build`, `typecheck`, `lint`, `test`, and stop at the first failure. An agent that changed nothing also fails.
+4. **In review (gate 6).** The verifier (model tier `strong`) gets the ticket and the diff, and nothing from the executor's conversation. Its working copy is mounted read-only. It returns a structured verdict: accepted, or rejected with a reason code and findings.
+5. **Merge queue (gate 7).** One ticket at a time per repository: the ticket's work becomes one commit on top of the fresh epic branch, the ticket gate runs again on that commit, and the epic branch moves to it.
+6. **Closed.** The token totals and the notional price of the ticket are written to its metadata.
+
+When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) the ticket is **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
+
+| Reason code | Meaning |
+|---|---|
+| `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL` | The matching command of the ticket gate failed |
+| `CRITERIA_NOT_MET` | The verifier rejected the work, or the agent failed or changed nothing |
+| `TEST_WEAKENED` | The verifier found deleted, skipped or weakened tests |
+| `SECRET_FOUND` | The verifier found a secret in the diff |
+| `MERGE_CONFLICT` | The ticket could not be rebased onto the epic branch |
+| `BUDGET_EXCEEDED` | The attempt ran out of its time budget |
+| `AGENT_CRASH` | The agent gave no result |
+| `LIMIT_HIT` | The account hit its limit; not a failure of the ticket |
+
+## Where the results are
+
+Everything a run produces is in the data folder:
+
+```
+~/forge-data/
+  accounts/
+    claude.token        one file per account, permissions 600
+    state.json          which accounts are paused or rejected (no tokens inside)
+  repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
+  worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
+  logs/                 the raw output of every agent call
+  evidence/             check logs of the gates and the verifier's verdicts
+  forge.db              the journal (SQLite)
+  orchestrator.lock     makes sure only one orchestrator works on this folder
+```
+
+Tickets and their statuses are in beads, in the service repository:
+
+```
+cd ~/toy/service
+bd list --parent <epic id>          # all tickets of the epic with statuses
+bd show <ticket id>                 # one ticket with its metadata: attempts, last reason, totals
+bd ready --parent <epic id>         # what can be taken now
+```
+
+Do not change tickets with `bd` while a run is working: the orchestrator is the only writer.
+
+The journal answers "what did it cost and where did it fail":
+
+```
+sqlite3 ~/forge-data/forge.db "
+  select ticket_id, role, model, account_id, attempt, duration_s,
+         tokens_in, tokens_out, round(api_price_usd, 3), outcome, reason_code
+  from agent_calls order by started_at;
+  select ticket_id, gate, verdict, reason_code, evidence_path from gate_results order by at;"
+```
+
+`api_price_usd` is the notional price of the call at API rates. Calls on a subscription are not billed that way; the number is there to compare tickets.
+
+## Stopping, restarting and limits
+
+**Stopping.** Press Ctrl+C or kill the process at any moment. Nothing is kept only in memory.
+
+**Restarting.** Run the same command again. The run continues from the ticket statuses:
+
+- a ticket in review is verified again from its committed branch;
+- a ticket in the merge queue goes through the queue again, or is only closed if it was already merged;
+- a ticket that was in progress returns to the queue when its beads lease runs out, about 6 minutes after the old process died. The rest of the epic does not wait for it;
+- containers left by the dead process are removed.
+
+A second orchestrator on the same data folder is refused with a clear message.
+
+**Subscription limits.** When an account hits its limit, its ticket goes back to the queue without losing an attempt and work goes on with the other accounts. When every account is paused, running tickets and the merge queue finish, and the run sleeps until the earliest limit reset and continues by itself. If the provider does not report the reset time, the account rests for `accounts.limit_pause_minutes` (60).
+
+**Rejected token.** An account whose token the provider refuses is taken out until its token file is replaced. The run stops only when work is left and every account's token is rejected; the last lines name the accounts.
+
+## Configuration
+
+Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there are starting values, not tuned ones.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `limits.attempts` | 3 | Failed attempts before a ticket is blocked |
+| `limits.crashes` | 3 | Agent crashes in a row before a ticket is blocked |
+| `limits.ticket_minutes` | 60 | Time budget of one attempt; a project profile can override it |
+| `limits.parallel` | 4 | Tickets worked on by agents at the same time |
+| `lease.heartbeat_seconds` | 60 | How often the lease of a ticket in work is refreshed |
+| `lease.reclaim_grace_seconds` | 60 | How long a lease must be expired before its ticket returns to the queue |
+| `lease.poll_seconds` | 30 | How often a run waiting for such a lease looks again |
+| `accounts.limit_pause_minutes` | 60 | Rest of an account after a limit with no known reset time |
+| `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
+| `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
+| `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
+| `sandbox.network.allow` | npm registry, GitHub, Anthropic API | The only hosts a container can reach |
+| `ticket_gate` | install, build, typecheck, lint, test | Gate steps in order, each with the reason code of its failure |
+
+**Roles** are data in `roles/`. A role file has a goal, a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
+
+**Allowing another host.** Add its exact name to `sandbox.network.allow`, for example a private package registry. Only https on port 443 and http on port 80 are served.
+
+**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
+
+**More accounts.** Put more `<id>.token` files into `accounts/`. They are used in turn.
+
+## The sandbox
+
+Agents get a shell, so what they can reach is limited by the environment, not by instructions:
+
+- Every agent call and every check command runs in its own throwaway container, as the host user, with no extra privileges.
+- The container sees only the ticket's working copy. Not the rest of the machine, not the data folder, not other tickets, not the Docker socket.
+- The verifier's working copy is read-only.
+- The network is closed. Containers sit on a Docker network with no route out; the only exit is a proxy that serves the hosts from the allowlist and refuses everything else, including direct IP connections and DNS.
+- The only credential an agent gets is the subscription token of its account. An API key in your environment never reaches it.
+- Git does not work inside the container. The orchestrator makes every commit, as `forge <forge@localhost>`.
+
+The proxy container (`forge-proxy-…`) keeps running between runs; that is intended.
+
+## Known limitations
+
+- No planning: tickets are written by hand. No Linear, no pull requests, no push to a remote: the result is a local branch in Forge's clone.
+- Checks are the project's own commands plus the verifier. No e2e scenarios, browser QA, mutation tests, coverage thresholds or secret scanner yet.
+- Tickets that edit the same files are not kept apart: they collide in the merge queue and one is returned, which costs an attempt.
+- Several repositories of one product have not been tried.
+- No product secrets and no per-agent database or ports: tickets whose checks need real keys or a running database will not pass.
+- If a limit pause ends while a long ticket is still in work, free places stay idle until that ticket settles.
+- The behaviour on a really exhausted subscription has not been observed; the error wording it is recognised by is an assumption.
+- Sandbox containers on the shared network can reach each other.
+- The full test suite takes about 7 minutes because one test waits for a real beads lease to expire.
+
+## Troubleshooting
+
+| Message or symptom | Cause and fix |
+|---|---|
+| `Sandbox image forge-agent:1 is not available` | Run `npm run agent-image`. Docker must be running |
+| `No accounts: put a token file <id>.token …` | Create `<data dir>/accounts/<id>.token` as in the quick start |
+| `Token file … must have permissions 600` | `chmod 600` the file |
+| `Account <id>: token rejected, replace its token file` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
+| `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |
+| `waiting for the lease of … to run out` | The previous process died while this ticket was in progress. It returns to the queue in a few minutes; nothing to do |
+| `Ticket …: cannot tell its repository` | The profile has several repositories and the ticket has no `repo:<id>` label |
+| A ticket is returned with `BUILD_FAIL` on `install` | The package host is probably not in `sandbox.network.allow` |
+| Tickets end up `blocked` | Read `bd show <id>` for the last reason and the evidence file it points to, then fix the ticket text or the project |
+| Containers are killed, Docker is slow | Give Docker more memory or lower `limits.parallel` |
+
+## Development
+
+```
+npm install            # also sets the git hooks path
+npm run typecheck      # types
+npm test               # all tests, about 7 minutes
+node --test test/<name>.test.ts   # one file
+```
+
+Tests are integration tests: real git, a real beads database, real Docker, and a scripted stand-in for the agent, so no subscription is used.
+
+The repository follows git flow, and it is enforced by git hooks and by branch protection on GitHub:
+
+| Branch | Purpose |
+|---|---|
+| `main` | Releases only, each tagged `vX.Y.Z` |
+| `dev` | Integration branch, always green |
+| `feature/<topic>`, `fix/<topic>` | Work; merged into `dev` by a squashed pull request |
+| `release/<version>`, `hotfix/<topic>` | Merged into `main` and `dev` |
+
+Direct commits and pushes to `main` and `dev` are refused. CI runs typecheck and tests on every pull request, and a red check blocks the merge. The rules for people and AI assistants working on Forge itself are in [CLAUDE.md](CLAUDE.md).
+
+## V1 scope
+
+In scope: a greenfield start, several repositories of one product, the full ten-gate pipeline, a run of up to 96 hours that survives restarts, local launch in Docker Compose, one provider (Claude).
+
+Out of scope: existing codebases, mobile apps, a second provider, generating the PRD, production release.
+
+V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJS, in three control runs: 10-20 tickets, 40-60 tickets, 100-150 tickets.
+
+## Roadmap
+
+| Stage | What is built | Result | State |
+|---|---|---|---|
+| 0 | Manual checks: beads, subscription limits, headless login, provider terms | A go, or a change of design | Done |
+| 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
+| 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
+| 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | Next |
+| 4 | Linear integration, budgets | Control run A | |
+| 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B | |
+| 6 | Reference tasks, rule improvement loop, hardening | Control run C | |
+
+## Documents
+
+| Document | What is inside |
+|---|---|
+| [Platform specification](docs/forge-platform-spec-v1.md) | What Forge must do: scope, terms, functional and non-functional requirements, Definition of Done, risks, open questions |
+| [Technical design](docs/forge-technical-design-v1.md) | How it is built: repositories, branches, roles, ticket workflow, gates, file formats, build stages |
+| [CLAUDE.md](CLAUDE.md) | Working rules for this repository: engineering practices, architecture invariants, git flow |
