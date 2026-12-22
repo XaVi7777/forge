@@ -2,7 +2,11 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 1 (design 12.3) plus most of stage 2. The orchestrator works on several tickets at a time (`limits.parallel`): executor, ticket gate, verifier (gate 6, without e2e scenarios, rules and pitfalls), merge queue (gate 7, without e2e scenarios), one commit per ticket, event journal, restart recovery through beads leases. The agent and the gate commands run in a Docker container whose network is closed except for an allowlist of hosts (design 12.1). Every agent call runs on an account from a pool that remembers limits and rejected tokens (design 11.2); when all accounts are paused the run waits for the reset and resumes by itself (design section 5). A data folder has one orchestrator at a time (a lock), and it removes the containers a dead predecessor left. No branch protection, scheduler ceilings (FR-10, FR-11) or Linear yet. Update this file when that changes.
+State: build stage 2 of design 12.3 is built (release 0.2.0); stage 3 (planning roles, Gherkin, scaffold, e2e before code) is next. Update this paragraph when that changes.
+
+- Works: several tickets at a time (`limits.parallel`), each through the executor, the ticket gate (gate 5), the verifier (gate 6) and the merge queue (gate 7), one commit per ticket; event journal; restart recovery through beads leases; a Docker sandbox with a network allowlist (design 12.1); an account pool that waits for limit resets (design 11.2, section 5); one orchestrator per data folder.
+- Verified with a real agent (2026-12-22): a four-ticket epic, every ticket closed on the first attempt. Returns, verifier rejections, merge conflicts, limit pauses and restarts are verified only by tests with a scripted agent.
+- Not built: planning, Linear, push to a remote and pull requests, branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, rules and pitfalls as agent input, product secrets, per-agent databases and ports.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
@@ -29,7 +33,8 @@ Read the relevant section before working on a topic. Do not restate their conten
 ## Language
 
 - Chat with the user: Russian.
-- Code, comments, commits, docs, this file: English. `README.ru.md` mirrors `README.md`; change both together.
+- Code, comments, commits, docs, this file: English.
+- `README.md` is the detailed user guide and `README.ru.md` mirrors it section by section. Change both together, and update them in the same pull request as any change to behaviour, settings, commands, messages or limitations they describe.
 
 ## How to work
 
@@ -100,15 +105,31 @@ Git flow, the same model Forge applies to products (design section 2):
 - The flow is enforced, not just described: git hooks in `.githooks/` (enabled by `npm install`) refuse wrong branches and direct pushes. Never bypass them: no `--no-verify`, no editing or disabling hooks, no changing `core.hooksPath`. If a hook stops you, the action is wrong, not the hook.
 - This applies to every agent and subagent working in this repository. When delegating work, pass these rules on.
 - Start every task on a new branch from an up-to-date `dev`.
-- Commit and push only when asked. Merging a pull request is the user's decision.
+- Commit and push only when asked. Merging a pull request is the user's decision unless the user has delegated it; a delegation covers pull requests into `dev` with a green check, not releases into `main`.
+- A release: `release/<version>` from `dev`, the version in `package.json`, a pull request into `main` (merge commit), the tag `v<version>` on that merge, then a pull request of the same branch into `dev`.
 - Small commits, imperative subject, requirement codes in the body.
 
 ## Commands
 
 - `npm install` — dependencies.
 - `npm run typecheck` — types.
-- `npm test` — all tests (about 8 minutes: each test creates a real beads database, and one waits for a real 5-minute beads lease to run out). One file: `node --test test/<name>.test.ts`.
+- `npm test` — all tests (7-8 minutes locally, about 6 in CI: each test creates a real beads database, and one waits for a real 5-minute beads lease to run out). One file: `node --test test/<name>.test.ts`.
 - `npm run agent-image` — builds the sandbox image; needed before a real run and after changing `docker/agent/`.
 - `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs a subscription token per account in `<data dir>/accounts/<id>.token` (permissions 600).
 
 Run typecheck and tests before reporting a task as done. No linter is configured yet. CI (`.github/workflows/ci.yml`) runs the same two commands on every pull request into `dev` and `main`; a red check blocks the merge.
+
+## Parallel work with subagents
+
+- One subagent per task, each in its own git worktree and its own `feature/*` branch from an up-to-date `origin/dev`. A fresh worktree needs `npm install`.
+- Split tasks by files. Two subagents must not edit the same module; `src/orchestrator.ts` takes one task at a time. Name the off-limits files in each brief.
+- Subagents commit locally and do not push or open pull requests. The lead reviews the diff, rebases onto `dev`, runs the tests, pushes and opens the pull request.
+- A brief states the goal, the design and spec sections to read, what is out of scope, the tests expected first (TDD), and asks for a report of what was and was not verified.
+- Remove a subagent's worktree after its branch is merged.
+
+## Real runs and secrets
+
+- A real run needs a data folder outside this repository (the user's is `~/forge-data`) with subscription tokens in `accounts/<id>.token`.
+- Never print, read into the conversation, copy or commit a token. Check a token file only by its permissions, length and type prefix.
+- A real run spends the user's subscription limit: keep trial epics small and say what a run will do before starting it.
+- Results of a run stay in the data folder; Forge never writes to the product's own repository.
