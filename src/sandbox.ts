@@ -29,6 +29,9 @@ export interface DockerSandboxConfig {
   network: { proxy_image: string; allow: string[] };
 }
 
+/** What the docker client itself needs from the orchestrator's environment; the last four on Windows. */
+const CLIENT_ENV = ["PATH", "HOME", "DOCKER_HOST", "USERPROFILE", "SystemRoot", "ProgramData", "ProgramFiles"];
+
 const PROXY_PORT = 3128; // docker/proxy/proxy.cjs listens on it
 const PROXY_LABEL = "forge.proxy";
 const DATA_LABEL = "forge.data";
@@ -116,7 +119,9 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
     const left = (await exec("docker", ["ps", "--all", "--quiet", "--filter", `label=${label}`])).stdout.split("\n").filter(Boolean);
     if (left.length > 0) await exec("docker", ["rm", "--force", ...left]);
   }
-  const { uid, gid } = userInfo();
+  // Windows has no user ids, and Docker Desktop lets any container user write to a mounted folder there.
+  const { uid, gid } = process.platform === "win32" ? { uid: 1000, gid: 1000 } : userInfo();
+  const clientEnv = Object.fromEntries(CLIENT_ENV.map((k) => [k, process.env[k]]));
   const proxy = await proxyNetwork(cfg.network);
   const proxyUrl = `http://${proxy.name}:${PROXY_PORT}`;
   const proxyEnv = ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].map((k) => `${k}=${proxyUrl}`)
@@ -141,7 +146,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,
         ],
-        { env: { PATH: process.env.PATH, HOME: process.env.HOME, DOCKER_HOST: process.env.DOCKER_HOST, ...env }, timeoutMs: opts.timeoutMs },
+        { env: { ...clientEnv, ...env }, timeoutMs: opts.timeoutMs },
       );
       let result: ExecResult;
       try {

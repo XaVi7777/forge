@@ -1,0 +1,2 @@
+# The same bytes on every machine: scripts here run inside Linux containers and as git hooks.
+* text=auto eol=lf

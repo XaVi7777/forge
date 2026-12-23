@@ -36,7 +36,8 @@ export interface Workspace {
 }
 
 // Housekeeping runs inside the command that triggers it, under the lock, not in the background.
-const OPTIONS = ["-c", "user.name=forge", "-c", "user.email=forge@localhost", "-c", "gc.autoDetach=false"];
+// Files reach the containers byte for byte as committed, whatever line endings the machine's git prefers.
+const OPTIONS = ["-c", "user.name=forge", "-c", "user.email=forge@localhost", "-c", "gc.autoDetach=false", "-c", "core.autocrlf=false"];
 
 export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
   const cloneDir = (repo: RepoProfile) => join(dataDir, "repos", repo.id);
@@ -60,7 +61,7 @@ export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
     if (opened.has(repo.id)) return dir;
     if (!existsSync(dir)) {
       await mkdir(join(dataDir, "repos"), { recursive: true });
-      await execOk("git", ["clone", "-q", repo.url, dir]);
+      await execOk("git", [...OPTIONS, "clone", "-q", repo.url, dir]);
     }
     // A killed orchestrator leaves the locks of its git commands behind. Nothing else works in this clone.
     for await (const lock of glob("**/*.lock", { cwd: join(dir, ".git") })) await rm(join(dir, ".git", lock));
