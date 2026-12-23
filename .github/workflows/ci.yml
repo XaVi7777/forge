@@ -63,7 +63,7 @@ jobs:
           curl -fsSL -o "$file" "https://github.com/steveyegge/beads/releases/download/v${BEADS_VERSION}/$file"
           echo "${BEADS_WINDOWS_SHA256}  $file" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/beads"
-          unzip -q "$file" -d "$RUNNER_TEMP/beads"
+          7z x -bso0 "$file" -o"$RUNNER_TEMP/beads"
           bd="$(find "$RUNNER_TEMP/beads" -type f -name bd.exe | head -n 1)"
           cygpath -w "$(dirname "$bd")" >> "$GITHUB_PATH"
           "$bd" --version
