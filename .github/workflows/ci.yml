@@ -45,7 +45,7 @@ jobs:
   # Everything except the sandbox: GitHub's Windows runners cannot run Linux containers.
   check-windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45 # beads is several times slower on Windows
     defaults:
       run:
         shell: bash

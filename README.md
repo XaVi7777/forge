@@ -116,16 +116,26 @@ These repositories and folders take part in a run:
 
 | What | Version | Why |
 |---|---|---|
-| macOS or Linux | | Development runs on macOS, CI on Linux |
+| macOS, Linux or Windows | | Development runs on macOS; CI runs on Linux and, without the sandbox, on Windows. See [Windows](#windows) |
 | Node.js | 24 | Forge runs TypeScript directly, without a build step |
 | git | any recent | Clones, worktrees, merges |
-| [beads](https://github.com/gastownhall/beads) (`bd`) | 1.4.0 | Tickets. `brew install beads`, or the release archive |
+| [beads](https://github.com/gastownhall/beads) (`bd`) | 1.4.0 | Tickets. `brew install beads`, or the release archive (on Windows: the zip, with `bd.exe` on `PATH`) |
 | Docker | 29 was used | Agents and checks run in containers |
 | Claude Code (`claude`) | 2.1.35x | Only to create a subscription token; agents use the copy inside the image |
 | A Claude subscription | | Agents run on subscriptions, not API keys |
 | Internet | | The agent reaches the npm registry, GitHub and the Anthropic API |
 
 Docker memory: every container is capped at 4 GB and four tickets run at once by default, so give Docker 16 GB or lower `limits.parallel`.
+
+### Windows
+
+Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not required. The commands of this guide are the same, with Windows paths.
+
+- Install Node.js 24, [Git for Windows](https://git-scm.com/download/win), `bd.exe` from the beads release zip, and Docker Desktop with the WSL 2 backend (Linux containers, the default).
+- Agents and checks still run in Linux containers, so a product's commands in `product.yaml` are Linux shell commands on every machine.
+- A token file needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
+- Not verified yet: the sandbox with Docker Desktop on Windows. CI checks on Windows everything except the containers, which its Windows machines cannot run.
+- Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the token file is refused.
 
 ## Installation
 
@@ -159,6 +169,13 @@ Run `claude setup-token` in an ordinary terminal window: it opens a browser to l
 ```
 pbpaste > ~/forge-data/accounts/claude.token   # after copying the token; on Linux paste it with an editor
 chmod 600 ~/forge-data/accounts/claude.token
+```
+
+On Windows, in PowerShell, after copying the token (no `chmod`):
+
+```
+mkdir $HOME\forge-data\accounts
+Get-Clipboard | Set-Content -NoNewline $HOME\forge-data\accounts\claude.token
 ```
 
 Every `<id>.token` file in `accounts/` is one account; the file name is the account id in the journal. Forge refuses a token file that other users can read. Tokens never go to git, logs, prompts or reports.
@@ -430,6 +447,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 - If a limit pause ends while a long ticket is still in work, free places stay idle until that ticket settles.
 - The behaviour on a really exhausted subscription has not been observed; the error wording it is recognised by is an assumption.
 - Sandbox containers on the shared network can reach each other.
+- On Windows the sandbox (Docker Desktop) has not been tried; everything else is covered by tests there.
 - The full test suite takes about 7 minutes because one test waits for a real beads lease to expire.
 
 ## Troubleshooting
@@ -438,7 +456,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 |---|---|
 | `Sandbox image forge-agent:1 is not available` | Run `npm run agent-image`. Docker must be running |
 | `No accounts: put a token file <id>.token …` | Create `<data dir>/accounts/<id>.token` as in the quick start |
-| `Token file … must have permissions 600` | `chmod 600` the file |
+| `Token file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace its token file` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
 | `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |
 | `waiting for the lease of … to run out` | The previous process died while this ticket was in progress. It returns to the queue in a few minutes; nothing to do |
