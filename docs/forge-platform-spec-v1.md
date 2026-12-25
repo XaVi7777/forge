@@ -58,6 +58,7 @@ Forge takes a product's PRD, requirements specification and design mockups as in
 | Gate | A mandatory check between stages. Work does not move on without passing it. |
 | Specialization | The set of skills, rules and pitfalls of the executor for a ticket area: frontend, backend, database, infrastructure. |
 | Skill | A short instruction on how to do a specific thing on a specific stack. Lives in the platform's stack layer. |
+| Knowledge base | The product documents agents work from: PRD, specification, architecture decisions (ADR), contracts, module descriptions. Kept in Linear or in the product service repository. |
 
 ## 3. Run inputs and outputs
 
@@ -125,9 +126,9 @@ Everything runs in containers under Docker Compose, so the same configuration wo
 | Orchestrator | The outer run loop, scheduler, merge queue, escalations, summaries, reports | no |
 | Provider adapter | Launching an agent with a role and model tier, receiving the result in a fixed format, building tool-specific files from neutral rules | yes, the only place |
 | Account pool | Tokens, tracking limits and windows, handing out an account with headroom | no (the token format is set by the adapter) |
-| Role agents | Seven roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent; roles are described as data | no |
+| Role agents | Eight roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent, product manager; roles are described as data | no |
 | Beads | Tickets, dependencies, the ready-to-work list; one database written only by the orchestrator | no |
-| Linear | Features, milestones, summary and questions to people | no |
+| Linear | Features, milestones, summary, questions to people and other posts of agents, knowledge base documents | no |
 | Code repositories | Code, unit tests, migrations, project and module rules (`AGENTS.md`) | no |
 | Platform repository | Core, roles, stack rules and pitfalls, stack templates, reference tasks | no |
 | Data folder | Journals, signals, reports, orchestrator service state | no |
@@ -166,8 +167,8 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 - **FR-5.** Agent tickets are kept in beads. There is one tracker for the whole product: a single beads database (Dolt) in the product service repository. Its state is pushed to the repository's remote as `refs/dolt/data`, not into the code branches, and does not trigger CI.
 - **FR-6.** Linear holds features and milestones, the human level. The beads epic records the Linear feature identifier; this is the only junction point.
-- **FR-7.** Downwards: a Linear feature with the status "ready for development" starts the intake stage. Upwards only a summary goes to Linear: percentage of closed tickets, feature status change, links, questions to people. Tickets are not duplicated in Linear.
-- **FR-8.** On a disagreement about scope and priorities Linear wins; on execution progress beads wins. A change to the feature description in Linear during a run is not applied silently: the orchestrator pauses the run for the affected tickets and raises a question to a human.
+- **FR-7.** Downwards: a Linear feature with the status "ready for development" starts the intake stage. Upwards only the feature level goes to Linear: a summary with the percentage of closed tickets, feature status change, links, questions to people and other posts of agents (FR-73). Tickets are not duplicated in Linear.
+- **FR-8.** On a disagreement about scope and priorities Linear wins; on execution progress beads wins. A change to the feature description or to a knowledge base document (FR-72) during a run is not applied silently: the orchestrator pauses the run for the affected tickets and raises a question to a human.
 - **FR-9.** Only the orchestrator writes to beads, and it writes to one database; agents have no access to the tracker. A ticket is claimed atomically in that database, so one ticket cannot end up with two agents.
 
 ### 6.3 Scheduler and parallelism
@@ -221,7 +222,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 ### 6.9 Observability and contact with people
 
 - **FR-40.** A human sees the run status without reading logs: a summary in Linear and an off-the-shelf UI over beads; no custom screen is built in V1.
-- **FR-41.** When a human is needed, a question tagging the responsible person appears in the Linear feature. Questions accumulate in a batch rather than one by one, unless they block the whole run.
+- **FR-41.** When a human is needed, a question tagging the responsible person appears in the Linear feature at once.
 - **FR-42.** The run report is generated automatically on completion and on request at any moment.
 
 ### 6.10 Platform delivery
@@ -245,7 +246,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 ### 6.13 Roles and quality
 
-- **FR-53.** The system has seven roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent. The executor has specializations by ticket area (frontend, backend, database, infrastructure); their list is defined as data in the stack layer.
+- **FR-53.** The system has eight roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent, product manager. The executor has specializations by ticket area (frontend, backend, database, infrastructure); their list is defined as data in the stack layer.
 - **FR-54.** Acceptance criteria are stored as Gherkin scenarios in the service repository, and each scenario has an identifier. Scenarios are approved by a human; the executor does not edit them. Running them through Cucumber remains a project profile option.
 - **FR-55.** E2e tests are written by QA before implementation, one feature at a time before its tickets. There is a test for each scenario, and it fails before the implementation.
 - **FR-56.** Mutation tests are part of the gates. On a ticket, mutations run on changed lines with a threshold of 70% killed mutants (proposed). A full mutation run happens before the epic is delivered.
@@ -257,8 +258,10 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 - **FR-60.** All communication with people happens in Linear: the system moves features across statuses, publishes a daily summary and the run report, asks questions.
 - **FR-61.** A product has a responsibility map: question area and the person in Linear. The agent states the area of the question, the orchestrator tags the right person. A question without an area goes to the default responsible person.
-- **FR-62.** Questions arrive in a batch; blocked tickets wait, the rest continue. Only what has stopped the whole run arrives separately and immediately.
+- **FR-62.** Questions, blocks and status changes are published at once; everything else agents report goes into the daily summary. Blocked tickets wait, the rest continue.
 - **FR-63.** A human can pause the run with one command without losing state.
+- **FR-72.** The project profile names the documents of the knowledge base, in Linear or in the service repository, and the roles that receive each of them. Agents get them read-only. A document whose decision is not accepted yet is not given to agents. The version of every document used is recorded for the run.
+- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Approving the plan and accepting the result stay with a human: no agent post can do either.
 
 ### 6.15 Costs and efficiency
 
@@ -282,7 +285,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 | NFR-5 | Provider replaceability. Provider code is isolated in the adapter; replacing the adapter requires no edits to the orchestrator, rules and roles | Code review in V1; from version 1.1 a run of reference tasks on a second provider (FR-31) |
 | NFR-6 | Secret safety. Tokens and keys do not get into git, logs and reports; they are stored in environment variables or a file with 600 permissions (on Windows, a file in the user's own folder) | An automated secret scanner on the repositories and the data folder |
 | NFR-7 | Sandbox. An agent has access only to its worktree, its container and allowed network addresses | Test: an attempt to leave the worktree is rejected |
-| NFR-8 | Reproducibility. The platform version, model, roles and rules are recorded in the run report | The report contains all four values |
+| NFR-8 | Reproducibility. The platform version, model, roles, rules and knowledge base document versions are recorded in the run report | The report contains all five values |
 | NFR-9 | Limit economy. Ticket context is short: a rules table of contents and only the relevant layers | Average size of a ticket's starting context in the run report |
 | NFR-10 | Resources. The scheduler does not drive the machine to memory or disk exhaustion | No OOM and no disk-related crash during a run |
 
@@ -339,6 +342,9 @@ V1 is ready when the component acceptance tests (9.1) pass and the three stages 
 - [ ] An epic touching two repositories is delivered as a set of linked pull requests with a list of commits verified together. A breaking API contract change is caught by the check.
 - [ ] A Linear feature with the status "ready for development" starts a run. The system moves the feature across statuses and publishes a summary, not tickets.
 - [ ] An agent's question appears in the Linear feature tagging the person from the responsibility map; the answer unblocks the tickets.
+- [ ] A knowledge base document kept in Linear reaches the roles named in the profile and no other role; an ADR that is not accepted reaches no role; an agent cannot change a document, and it never appears in a ticket's diff.
+- [ ] A knowledge base document edited in Linear during a run pauses the affected tickets and raises a question; the new text is not used before the answer.
+- [ ] An agent's comment and status change appear in the Linear feature without a human; an attempt of an agent to approve the plan or accept the result is refused. The Linear token is absent from containers, prompts, logs and reports.
 - [ ] The "e2e before code" gate: a scenario without a test, or a test that passes before the implementation, stops the feature's tickets from starting.
 - [ ] Mutation gate: a ticket with a deliberately weak test is returned to the executor with the list of surviving mutants.
 - [ ] Database invariants: a scenario that violates an invariant fails the gate. A migration that does not apply to a previous-version database or does not roll back is rejected.
@@ -401,6 +407,7 @@ V1 counts as delivered after one successful stage C run. If one subscription is 
 | Verification depends on the stack more than anything else | Universality turns out to be declarative | Trial on one stack; a second stack only after a full successful run of the first |
 | One 100-dollar subscription is not enough for a 150-ticket epic in 3-4 days | Stage C fails on duration | Measure cost per ticket at stage A, calculate the number of subscriptions needed, add an account to the pool |
 | Pitfalls created by agents contain wrong requirements | Agents follow wrong hints, quality drops unnoticed | A pitfall only adds requirements, regular reminders about manual review, the repeat rate |
+| Agents post noise or something private to Linear | People stop reading the feature; a secret leaks | Only questions, blocks and status changes at once (FR-62); a secret scan of every post; agents hold no Linear token (FR-73) |
 | The remaining subscription limit cannot be known in advance | The scheduler learns about the limit only from a refusal, part of the work is lost | A manual check before designing the scheduler; fallback: an estimate from the cost journal |
 
 ## 11. Open questions

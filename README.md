@@ -103,7 +103,7 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
 
-Planned and not built yet: the other five roles (researcher, architect-planner, plan reviewer, QA, analysis agent), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
+Planned and not built yet: the other six roles (researcher, architect-planner, plan reviewer, QA, analysis agent, product manager), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
 
 These repositories and folders take part in a run:
 
@@ -502,8 +502,10 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 0 | Manual checks: beads, subscription limits, headless login, provider terms | A go, or a change of design | Done |
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
-| 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | Next |
-| 4 | Linear integration, budgets | Control run A | |
+| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Next |
+| 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | |
+| 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
+| 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |
 | 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B | |
 | 6 | Reference tasks, rule improvement loop, hardening | Control run C | |
 
