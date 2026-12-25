@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, test as nodeTest } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claudeAdapter } from "../src/adapters/claude.ts";
 import type { AccountHandle } from "../src/adapter.ts";
@@ -10,6 +10,10 @@ import type { RoleSpec } from "../src/config.ts";
 import { exec, execOk } from "../src/exec.ts";
 import { ticketGate } from "../src/gate.ts";
 import { dockerSandbox } from "../src/sandbox.ts";
+
+// Switched off only where no Linux containers exist: the Windows runners of CI.
+const NO_DOCKER = process.env.FORGE_TEST_DOCKER === "off";
+const test = NO_DOCKER ? nodeTest.skip : nodeTest;
 
 const IMAGE = "forge-fake-agent:test";
 const ALLOWED = "registry.npmjs.org";
@@ -53,10 +57,12 @@ const viaProxy = (requestLine: string) => `
   s.on("error", (e) => console.log(e.code));`;
 
 before(async () => {
+  if (NO_DOCKER) return;
   await execOk("docker", ["build", "-q", "-t", IMAGE, join(import.meta.dirname, "fake-agent")]);
 });
 
 after(async () => {
+  if (NO_DOCKER) return;
   for (const name of [...(await proxies(ALLOWED)), ...(await proxies(OTHER_ALLOW))]) {
     await exec("docker", ["rm", "--force", name]);
     await exec("docker", ["network", "rm", name]);
@@ -153,7 +159,7 @@ test("an ordinary provider error is a failure, not a limit", async () => {
   assert.equal(result.limit, undefined);
 });
 
-test("a token file readable by others is refused and the agent does not start", async () => {
+test("a token file readable by others is refused and the agent does not start", { skip: NO_DOCKER || process.platform === "win32" }, async () => {
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
   const workdir = await tempDir();
   const result = await adapter.run({ ...(await request(workdir, "do the ticket")), account: await account("open", 0o644) });

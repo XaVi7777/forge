@@ -2,10 +2,10 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 2 of design 12.3 is built (release 0.2.0); stage 3 (planning roles, Gherkin, scaffold, e2e before code) is next. Update this paragraph when that changes.
+State: build stage 2 of design 12.3 is built (release 0.2.1); stage 3 (planning roles, Gherkin, scaffold, e2e before code) is next. Update this paragraph when that changes.
 
 - Works: several tickets at a time (`limits.parallel`), each through the executor, the ticket gate (gate 5), the verifier (gate 6) and the merge queue (gate 7), one commit per ticket; event journal; restart recovery through beads leases; a Docker sandbox with a network allowlist (design 12.1); an account pool that waits for limit resets (design 11.2, section 5); one orchestrator per data folder.
-- Verified with a real agent (2026-12-22): a four-ticket epic, every ticket closed on the first attempt. Returns, verifier rejections, merge conflicts, limit pauses and restarts are verified only by tests with a scripted agent.
+- Verified with a real agent (2026-12-22): a four-ticket epic, every ticket closed on the first attempt; on Windows 11 with Docker Desktop (2026-12-25), a three-ticket epic with the same result. Returns, verifier rejections, merge conflicts, limit pauses and restarts are verified only by tests with a scripted agent.
 - Not built: planning, Linear, push to a remote and pull requests, branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, rules and pitfalls as agent input, product secrets, per-agent databases and ports.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.

@@ -16,6 +16,7 @@ concurrency:
 env:
   BEADS_VERSION: 1.4.0
   BEADS_SHA256: aa15ed0645ad56ccccfb152d636c88877a3b8715c5c0c4a517da72dab0b81c5d
+  BEADS_WINDOWS_SHA256: 7cef7c45c1b6fc9a9c21ab7764f1f0b95fcbc23395bcbb89bb128104b7af0277
 
 jobs:
   check:
@@ -37,6 +38,35 @@ jobs:
           bd="$(find "$RUNNER_TEMP/beads" -type f -name bd | head -n 1)"
           sudo install -m 0755 "$bd" /usr/local/bin/bd
           bd --version
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # Everything except the sandbox: GitHub's Windows runners cannot run Linux containers.
+  check-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45 # beads is several times slower on Windows
+    defaults:
+      run:
+        shell: bash
+    env:
+      FORGE_TEST_DOCKER: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install beads
+        run: |
+          file="beads_${BEADS_VERSION}_windows_amd64.zip"
+          curl -fsSL -o "$file" "https://github.com/steveyegge/beads/releases/download/v${BEADS_VERSION}/$file"
+          echo "${BEADS_WINDOWS_SHA256}  $file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/beads"
+          7z x -bso0 "$file" -o"$RUNNER_TEMP/beads"
+          bd="$(find "$RUNNER_TEMP/beads" -type f -name bd.exe | head -n 1)"
+          cygpath -w "$(dirname "$bd")" >> "$GITHUB_PATH"
+          "$bd" --version
       - run: npm ci
       - run: npm run typecheck
       - run: npm test

@@ -118,7 +118,7 @@ flowchart TB
   Orch --> Data
 ```
 
-Everything runs in containers under Docker Compose, so the same configuration works on a Mac and on a VPS. The dashed line is the second provider adapter, which appears in version 1.1 to check the boundary.
+Everything runs in containers under Docker Compose, so the same configuration works on a Mac, on Windows and on a VPS. The dashed line is the second provider adapter, which appears in version 1.1 to check the boundary.
 
 | Component | Responsible for | Provider-dependent |
 |---|---|---|
@@ -275,12 +275,12 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 | Code | Requirement | How it is verified |
 |---|---|---|
-| NFR-1 | Deployment. The whole system starts with one command through Docker Compose on macOS and on a Linux VPS, with the same configuration | Launch from scratch on a clean Mac following the README, without manual edits. The VPS is checked at the next step after V1 |
+| NFR-1 | Deployment. The whole system starts with one command through Docker Compose on macOS, on Windows and on a Linux VPS, with the same configuration. The platform does not depend on the operating system of the machine | Launch from scratch on a clean Mac and on a clean Windows machine following the README, without manual edits. The VPS is checked at the next step after V1 |
 | NFR-2 | Resilience. A run survives a restart of the orchestrator, the machine and containers without losing closed tickets | Forced kill of the process mid-run; the run continues after start |
 | NFR-3 | Duration. A run works without human involvement for up to 96 hours | A control run of 72+ hours (proposed) |
 | NFR-4 | Universality. The core contains no knowledge of a specific language, framework or product type; everything stack-specific lives in the project profile and rule sets | Core code review; a second stack is connected without core edits (checked in V2) |
 | NFR-5 | Provider replaceability. Provider code is isolated in the adapter; replacing the adapter requires no edits to the orchestrator, rules and roles | Code review in V1; from version 1.1 a run of reference tasks on a second provider (FR-31) |
-| NFR-6 | Secret safety. Tokens and keys do not get into git, logs and reports; they are stored in environment variables or a file with 600 permissions | An automated secret scanner on the repositories and the data folder |
+| NFR-6 | Secret safety. Tokens and keys do not get into git, logs and reports; they are stored in environment variables or a file with 600 permissions (on Windows, a file in the user's own folder) | An automated secret scanner on the repositories and the data folder |
 | NFR-7 | Sandbox. An agent has access only to its worktree, its container and allowed network addresses | Test: an attempt to leave the worktree is rejected |
 | NFR-8 | Reproducibility. The platform version, model, roles and rules are recorded in the run report | The report contains all four values |
 | NFR-9 | Limit economy. Ticket context is short: a rules table of contents and only the relevant layers | Average size of a ticket's starting context in the run report |

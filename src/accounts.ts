@@ -42,6 +42,8 @@ export interface AccountPoolOptions {
 }
 
 function checkTokenFile(path: string): void {
+  // Windows has no permission bits; there the file is protected by the access list of the user's folder.
+  if (process.platform === "win32") return;
   if (statSync(path).mode & 0o077) throw new Error(`Token file ${path} must have permissions 600`);
 }
 
