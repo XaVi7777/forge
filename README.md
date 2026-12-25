@@ -134,7 +134,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 - Install Node.js 24, [Git for Windows](https://git-scm.com/download/win), `bd.exe` from the beads release zip, and Docker Desktop with the WSL 2 backend (Linux containers, the default).
 - Agents and checks still run in Linux containers, so a product's commands in `product.yaml` are Linux shell commands on every machine.
 - A token file needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
-- Not verified yet: the sandbox with Docker Desktop on Windows. CI checks on Windows everything except the containers, which its Windows machines cannot run.
+- Verified on Windows 11 with Docker Desktop: the sandbox tests, and on 2026-12-25 a run with a real agent (the three-ticket example of this guide, every ticket closed on the first attempt). CI checks on Windows everything except the containers, which its Windows machines cannot run, so after changing the sandbox run `node --test test/sandbox.test.ts` on a Windows machine.
 - Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the token file is refused.
 
 ## Installation
@@ -447,7 +447,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 - If a limit pause ends while a long ticket is still in work, free places stay idle until that ticket settles.
 - The behaviour on a really exhausted subscription has not been observed; the error wording it is recognised by is an assumption.
 - Sandbox containers on the shared network can reach each other.
-- On Windows the sandbox (Docker Desktop) has not been tried; everything else is covered by tests there.
+- CI does not test the sandbox on Windows; it was checked there by hand.
 - The full test suite takes about 7 minutes because one test waits for a real beads lease to expire.
 
 ## Troubleshooting
