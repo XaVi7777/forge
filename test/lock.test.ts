@@ -5,10 +5,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { exec } from "../src/exec.ts";
 import { lockDataDir } from "../src/lock.ts";
 
-const LOCK_MODULE = join(import.meta.dirname, "..", "src", "lock.ts");
+const LOCK_MODULE = pathToFileURL(join(import.meta.dirname, "..", "src", "lock.ts")).href; // import() takes no Windows path
 const CLI = join(import.meta.dirname, "..", "src", "cli.ts");
 
 /** Another process that takes the lock of the data folder and lives until killed. */
@@ -16,7 +17,9 @@ async function holder(dataDir: string): Promise<ChildProcess> {
   const script = `const { lockDataDir } = await import(${JSON.stringify(LOCK_MODULE)});
     globalThis.held = lockDataDir(${JSON.stringify(dataDir)}); console.log("locked"); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
-  await once(child.stdout!, "data");
+  const died = once(child, "exit").then(([code]) => Promise.reject(new Error(`the lock holder exited with ${code}`)));
+  await Promise.race([once(child.stdout!, "data"), died]);
+  died.catch(() => {}); // killed later by the test
   return child;
 }
 

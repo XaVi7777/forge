@@ -134,7 +134,8 @@ test("pauses and rejections survive a restart and no token is stored with them",
   assert.doesNotMatch(await readFile(join(dir, "state.json"), "utf8"), /secret/);
 });
 
-test("a token file readable by others is refused, and so is a folder without accounts", async () => {
+// Windows has no permission bits to check.
+test("a token file readable by others is refused, and so is a folder without accounts", { skip: process.platform === "win32" }, async () => {
   const { dir, open } = await fixture(["a", "b"]);
   await chmod(join(dir, "b.token"), 0o640);
   assert.throws(open, /b\.token must have permissions 600/);

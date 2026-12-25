@@ -116,16 +116,26 @@ flowchart LR
 
 | Что | Версия | Зачем |
 |---|---|---|
-| macOS или Linux | | Разработка идёт на macOS, CI — на Linux |
+| macOS, Linux или Windows | | Разработка идёт на macOS; CI работает на Linux и, без песочницы, на Windows. См. [Windows](#windows) |
 | Node.js | 24 | Forge запускает TypeScript напрямую, без сборки |
 | git | любая свежая | Клоны, worktree, слияния |
-| [beads](https://github.com/gastownhall/beads) (`bd`) | 1.4.0 | Тикеты. `brew install beads` или архив из релиза |
+| [beads](https://github.com/gastownhall/beads) (`bd`) | 1.4.0 | Тикеты. `brew install beads` или архив из релиза (в Windows — zip, `bd.exe` должен быть в `PATH`) |
 | Docker | использовался 29 | Агенты и проверки работают в контейнерах |
 | Claude Code (`claude`) | 2.1.35x | Нужен только чтобы создать токен подписки; агенты используют копию внутри образа |
 | Подписка Claude | | Агенты работают по подпискам, а не по API-ключам |
 | Интернет | | Агент обращается к реестру npm, GitHub и API Anthropic |
 
 Память Docker: каждый контейнер ограничен 4 ГБ, по умолчанию одновременно идут четыре тикета. Выделите Docker 16 ГБ или уменьшите `limits.parallel`.
+
+### Windows
+
+Forge работает в Windows напрямую, в PowerShell или любом другом терминале; WSL не обязателен. Команды этого руководства те же, с путями Windows.
+
+- Установите Node.js 24, [Git for Windows](https://git-scm.com/download/win), `bd.exe` из zip-архива релиза beads и Docker Desktop с движком WSL 2 (контейнеры Linux, это режим по умолчанию).
+- Агенты и проверки всё равно идут в контейнерах Linux, поэтому команды продукта в `product.yaml` — это команды оболочки Linux на любой машине.
+- Файлу токена `chmod` не нужен: в Windows нет битов прав, и Forge их там не проверяет. Держите папку данных внутри своей папки пользователя, которую не читают другие пользователи.
+- Проверено в Windows 11 с Docker Desktop: тесты песочницы и, 2026-12-25, прогон с настоящим агентом (пример из этого руководства на три тикета, каждый закрыт с первой попытки). CI проверяет в Windows всё, кроме контейнеров: его машины с Windows их запускать не умеют. Поэтому после изменений песочницы запустите `node --test test/sandbox.test.ts` на машине с Windows.
+- В WSL 2 Forge ведёт себя как в Linux. Держите папку данных в файловой системе Linux (например, `~/forge-data`), а не в `/mnt/c`: права там не сохраняются, и файл токена будет отклонён.
 
 ## Установка
 
@@ -159,6 +169,13 @@ claude setup-token
 ```
 pbpaste > ~/forge-data/accounts/claude.token   # предварительно скопировав токен; в Linux вставьте его редактором
 chmod 600 ~/forge-data/accounts/claude.token
+```
+
+В Windows, в PowerShell, предварительно скопировав токен (`chmod` не нужен):
+
+```
+mkdir $HOME\forge-data\accounts
+Get-Clipboard | Set-Content -NoNewline $HOME\forge-data\accounts\claude.token
 ```
 
 Каждый файл `<id>.token` в `accounts/` — один аккаунт; имя файла становится id аккаунта в журнале. Forge отказывается работать с файлом токена, который могут читать другие пользователи. Токены никогда не попадают в git, логи, промпты и отчёты.
@@ -430,6 +447,7 @@ sqlite3 ~/forge-data/forge.db "
 - Если пауза по лимиту закончилась, пока ещё идёт длинный тикет, свободные места простаивают до его завершения.
 - Поведение на реально исчерпанной подписке не наблюдалось; текст ошибки, по которому оно распознаётся, — предположение.
 - Контейнеры песочницы в общей сети видят друг друга.
+- CI не проверяет песочницу в Windows; там она проверена вручную.
 - Полный набор тестов идёт около 7 минут, потому что один тест ждёт настоящего истечения lease в beads.
 
 ## Решение проблем
@@ -438,7 +456,7 @@ sqlite3 ~/forge-data/forge.db "
 |---|---|
 | `Sandbox image forge-agent:1 is not available` | Выполните `npm run agent-image`. Docker должен быть запущен |
 | `No accounts: put a token file <id>.token …` | Создайте `<папка данных>/accounts/<id>.token`, как в быстром старте |
-| `Token file … must have permissions 600` | Выполните `chmod 600` для файла |
+| `Token file … must have permissions 600` | Выполните `chmod 600` для файла. В WSL перенесите папку данных из `/mnt/c` |
 | `Account <id>: token rejected, replace its token file` | Токен неверный или истёк. Проверьте, что он скопирован целиком, от `sk-ant-oat01-` до конца, и при необходимости создайте новый командой `claude setup-token` |
 | `Another orchestrator is already working on the data folder` | На этой папке данных уже идёт прогон. Остановите его или возьмите другую папку |
 | `waiting for the lease of … to run out` | Предыдущий процесс погиб, пока тикет был в работе. Тикет вернётся в очередь через несколько минут, делать ничего не нужно |
