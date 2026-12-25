@@ -13,7 +13,7 @@ Forge works not with one repository but with a product workspace: code repositor
 | Forge platform repository | Orchestrator, provider adapter, role descriptions, skills and rules by layer, stack templates, reference tasks | People, and the slow loop through PRs |
 | Product service repository | Project profile, beads tracker, Gherkin scenarios, API contracts, data model with invariants, responsibility map, project pitfalls, version manifest, shared compose and e2e tests, cost journal extracts | The orchestrator and the planning, QA and analysis agents |
 | Code repositories | Product code, unit tests, migrations, `AGENTS.md` | Executors through ticket branches |
-| Data folder on the machine | Event journal (SQLite), working copies, agent logs, account tokens | The orchestrator only |
+| Data folder on the machine | Event journal (SQLite), working copies, agent logs, account tokens, the Linear token, knowledge base snapshots | The orchestrator only |
 
 Layout of the service repository:
 
@@ -288,7 +288,7 @@ Defaults live in the platform layer (`autonomy.yaml`); a project can override th
 | | | Exceeding the epic budget |
 | | | Anything irreversible: deleting data, force push, changing repository settings |
 
-Questions are batched: blocked tickets wait, the rest of the run continues, and the batch is published with the daily summary or earlier when 5 questions have accumulated (proposed). Only a question that stops the whole run is sent at once.
+Every question is published at once (section 9). Blocked tickets wait, the rest of the run continues.
 
 ## 9. Linear integration
 
@@ -296,7 +296,7 @@ Questions are batched: blocked tickets wait, the rest of the run continues, and 
 - **Statuses.** Forge moves the feature: ready for development, audit, plan awaiting approval, in progress, awaiting acceptance, done. Pausing and blocking are shown by a label, not a status.
 - **Plan approval.** A comment with a link to the plan; approval is a status change or a reply by the responsible person.
 - **Daily summary.** One comment per day in the feature: progress (closed and total), spend and budget share, efficiency metrics against the previous day, blocked tickets, open questions, new pitfalls.
-- **Questions.** A sub-issue of the feature for each batch, with each question tagged with the responsible person from `owners.yaml`. A reply in Linear unblocks the tickets; the orchestrator reads replies by webhook or polling.
+- **Questions.** A comment in the feature for each question, tagging the responsible person from `owners.yaml`. A reply in its thread unblocks the tickets; the orchestrator reads replies by webhook or polling.
 - **Commands.** `/forge pause`, `/forge resume`, `/forge report` in a feature comment. Commands are accepted only from people listed in `owners.yaml`.
 - **Run report.** A document attached to the feature and saved to `reports/` in the service repository.
 - **Pitfall review.** A separate issue with the list of unreviewed pitfalls, assigned to the responsible person.
@@ -312,6 +312,36 @@ areas:
   infrastructure: <linear user>
 commanders: [ivan]
 ```
+
+### 9.1 Knowledge base
+
+The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, or files of the service repository. Files of a code repository need no source: agents see them in the worktree.
+
+- **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or matches no document, the run does not start.
+- **Delivery.** Agents see the documents of their role as files in a separate read-only mount (12.1), with an index of titles; the task names only the index, so the context stays short (NFR-9). The files are outside the worktree, so they cannot be edited or get into a commit.
+- **Versions.** For every document the event journal records the id, the title, `updatedAt` and a hash of the text for the run. A change is a different hash, or a document added to or gone from a source; a new `updatedAt` with the same text is not a change.
+- **Change during a run (FR-8).** The orchestrator compares the sources with the snapshot on start and every 10 minutes (proposed). On a change it starts no new agent call and no merge for the affected tickets and asks a human: accept the new version or keep the old one for this epic. Affected are the tickets that name the document in their `Documents` field (11.4); a ticket without that field counts as affected by every document its roles receive. Closed tickets are not redone; the question says how many were closed on the old version. A check that fails because Linear is unreachable is logged and repeated, and the run goes on with the snapshot.
+- **Before questions in Linear are built** (stage 2b, 12.3), a change ends the run with the outcome `knowledge_changed` and the list of documents; the human answers by starting the run again with `--knowledge accept` or `--knowledge keep`.
+
+### 9.2 Posts of agents
+
+An agent decides what to say, the orchestrator says it (FR-73). A role result may carry `posts` (11.3):
+
+| Kind | Published | Effect |
+|---|---|---|
+| `question` | At once | A comment tagging the person of its area; a blocking one blocks the ticket until a reply |
+| `blocked` | At once | A comment with the reason, and the "blocked" label on the feature |
+| `status` | At once | Moves the feature, if the role may set that status |
+| `note` | In the daily summary | |
+
+- The statuses a role may set are listed in its role file (`linear_statuses`). The orchestrator refuses any other, and always refuses a move that approves the plan or accepts the result. The executor and the verifier have none: each sees one ticket of many, so it cannot judge the state of the feature.
+- A post names its author: the role and the ticket. Its text passes the secret scan first; a post with a finding is not published and becomes a signal.
+- Posts wait in the event journal until Linear confirms them, so an outage or a restart neither loses nor repeats one (how to make creation idempotent in the Linear API: to verify).
+
+### 9.3 Access and the link to the feature
+
+- The Linear API token is the file `linear.token` in the data folder, under the same rules as account tokens (11.2). Only the orchestrator reads it. Its rights should be limited to the product's team (to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
+- The feature of an epic is a Linear issue or a Linear project; its id is stored in the metadata of the beads epic (FR-6). Comments and statuses of a project work differently from those of an issue (to verify).
 
 ## 10. Cost tracking and efficiency
 
@@ -341,6 +371,14 @@ CREATE TABLE agent_calls (
 CREATE TABLE gate_results (
   id INTEGER PRIMARY KEY, run_id TEXT, ticket_id TEXT, gate INTEGER,
   verdict TEXT, reason_code TEXT, evidence_path TEXT, at TEXT
+);
+CREATE TABLE knowledge_documents (  -- what a run worked from (9.1)
+  run_id TEXT, source_id TEXT, document_id TEXT, title TEXT,
+  updated_at TEXT, sha256 TEXT, at TEXT
+);
+CREATE TABLE posts (                -- posts of agents to Linear (9.2)
+  id INTEGER PRIMARY KEY, run_id TEXT, ticket_id TEXT, role TEXT, kind TEXT,
+  body TEXT, created_at TEXT, published_at TEXT, linear_id TEXT
 );
 ```
 
@@ -374,6 +412,16 @@ A deterioration of the first-pass rate or the waste share by more than 10 percen
 forge_version: 1.0.3
 linear: { team: <id>, statuses: { ready: "...", audit: "...", plan_approval: "...",
                                   in_progress: "...", acceptance: "...", done: "..." } }
+knowledge:                                        # optional (9.1)
+  - id: adr
+    linear: { project: <id>, title_prefix: "ADR-" }   # or { issue: <id>, title_prefix: ... }
+    roles: [planner, executor, verifier]
+  - id: prd
+    linear: { document: <id> }
+    roles: [researcher, planner]
+  - id: contracts
+    files: "contracts/**"                         # in the service repository
+    roles: [planner, executor, verifier]
 repos:
   - id: web
     url: git@github.com:org/product-web.git
@@ -420,6 +468,8 @@ interface AgentResult {
 
 A role's `output_schema` is a JSON Schema file in `schemas/` of the platform repository. The adapter asks the provider to return `resultJson` in that schema (Claude Code: the `--json-schema` option of headless mode, the `structured_output` field of its JSON result); the orchestrator still checks the value before acting on it. The role's neutral tools are the only tools of the session (Claude Code: `--tools`); the verifier has only `read`. A role with no writing tool also gets its worktree mounted read-only (12.1).
 
+`prepare` never overwrites a file the product has committed, such as its own `CLAUDE.md`, and what it generates never gets into a ticket's diff.
+
 This is the only module that imports anything provider-specific. In V1 it launches Claude Code in headless mode inside the agent's container with the token of the assigned account.
 
 Account pool (`src/accounts.ts`, provider-neutral; FR-14 to FR-16). An account is a token file `<id>.token` with 600 permissions in `accounts/` of the data folder; adding a file adds an account. On Windows, which has no permission bits, the permissions are not checked and the file is protected by the access list of the user's folder. The pool hands out, in turn, the accounts that can serve a call. A call that ends with `limit` and the reason `exhausted` takes its account out of rotation until `resetsAt`, or for `accounts.limit_pause_minutes` of the platform settings (60, proposed) when the provider gave no reset time. The reason `rejected` (the provider refuses the token, or the token file is unusable) takes the account out until a human replaces the token file. When no account can serve, the pool answers with the earliest reset time, so the orchestrator can wait and resume by itself, or says that every token is rejected and a human is needed. Pauses and rejections are stored without tokens in `accounts/state.json` and survive a restart. A container lives for one call, so an account has no settings folder to keep between calls.
@@ -434,7 +484,8 @@ Claude Code specifics. The adapter passes the token in `CLAUDE_CODE_OAUTH_TOKEN`
   "scenarios_touched": ["SC-0142"], "out_of_scope_paths": [],
   "assumptions": ["Rounding to 2 decimals, the specification is silent"],
   "questions": [{ "area": "business-logic", "text": "...", "blocking": false }],
-  "found_issues": [{ "title": "...", "area": "backend" }] }
+  "found_issues": [{ "title": "...", "area": "backend" }],
+  "posts": [{ "kind": "note", "text": "..." }] }   // 9.2; "questions" above are published as posts of kind "question"
 
 // verifier verdict
 { "ticket": "bd-141", "verdict": "rejected", "reason_code": "CRITERIA_NOT_MET",
@@ -451,6 +502,7 @@ Area:         backend
 Depends on:   bd-120 (contract), bd-133
 Scenarios:    SC-0142, SC-0143
 Modules:      apps/api/src/orders/**
+Documents:    ADR-0003, ADR-0005 (knowledge base, 9.1; optional)
 Description:  what to do and why, links to the specification sections
 Done when:    scenarios pass; ticket DoD
 Budget:       60 min
@@ -462,6 +514,7 @@ Budget:       60 min
 
 - One container per agent with its worktree mounted, its own database and ports. For a role with no writing tool (the verifier) the worktree is mounted read-only. No access to the Docker socket, to other worktrees or to the data folder.
 - Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
+- Agents also get the knowledge base documents of their role (9.1), mounted read-only outside the worktree. Gate commands do not get them. Linear is not on the network allowlist, and its token never enters a container.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
   - Containers attach only to a Docker network without a route out (`--internal`): no direct connections and no external DNS. The only exit is one shared HTTP proxy container, which serves the hosts listed in `sandbox.network.allow` of the platform settings (exact names; https on port 443, http on port 80) and refuses the rest. Containers get the proxy through the standard `HTTPS_PROXY` and `HTTP_PROXY` variables, so git works over https only.
   - The proxy and its network are created on demand, named after their configuration, shared by parallel containers and left running between runs; a proxy of an older configuration is removed once no container uses it.
@@ -505,8 +558,10 @@ Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git r
 | 0 | The four manual checks | A go or a change of design for the scheduler and the pool |
 | 1 | Orchestrator skeleton: beads, one executor, ticket gate, event journal, restart recovery | One ticket goes from Ready to Closed by itself |
 | 2 | Verifier, merge queue, branch protection, parallel agents, account pool with a pause on limits | 10 tickets in parallel into an epic branch |
+| 2a | Knowledge base from Linear and the service repository, read only (9.1) | Agents work from the product's ADRs; a changed document stops the run with a question |
+| 2b | Posts of agents in Linear: comments, questions, blocks, statuses (9.2) | A human follows and unblocks a run from the Linear feature |
 | 3 | Researcher, planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
-| 4 | Linear: statuses, summaries, questions with tags, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
+| 4 | Linear: start from a feature status, daily summaries, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
 | 5 | Several repositories, contracts, manifest, QA in a browser, mutation and invariant gates, fast pitfall loop | **Stage B run** (40-60 tickets, frontend and backend) |
 | 6 | Reference tasks from stage A, slow loop, pitfall reminders, hardening from stage B findings | **Stage C run** (100-150 tickets, 3-4 days) |
 
@@ -516,6 +571,12 @@ Decisions of 2026-12-18:
 
 - The orchestrator is written in TypeScript and runs on Node 24 without a build step. Tests use the built-in test runner, the event journal uses the built-in SQLite module.
 - Runs use subscription accounts only. API keys stay supported by the account pool design (FR-14) but are not used until decided otherwise.
+
+Decisions of 2026-12-23:
+
+- The knowledge base may live in Linear, and agents post to Linear themselves. Both are built before stage 3 (stages 2a and 2b), because the first product keeps its PRD and ADRs in Linear.
+- Tickets stay in beads only (FR-5 to FR-7).
+- Questions are published one by one, not in batches.
 
 ## 13. Open questions
 
@@ -527,3 +588,5 @@ Decisions of 2026-12-18:
 - [ ] Whether an account needs a ceiling on simultaneous calls and a utilisation threshold below 100% (FR-10, FR-15), so that parallel tickets do not exhaust one window at once. Today `limits.parallel` is the only ceiling and an account is used until it reports a limit (section 5).
 - [ ] Which off-the-shelf UI over beads to use for viewing tickets.
 - [ ] The correct English spelling of the trial project's name (written here as "Modul Steel").
+- [ ] Whether agents receive an ADR that is not accepted yet. Its status is text inside the document, so today every document that matches the source is given as it is (section 9.1).
+- [ ] Which statuses each role may set (section 9.2).

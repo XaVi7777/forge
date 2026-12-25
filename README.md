@@ -502,8 +502,10 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 0 | Manual checks: beads, subscription limits, headless login, provider terms | A go, or a change of design | Done |
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
-| 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | Next |
-| 4 | Linear integration, budgets | Control run A | |
+| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Next |
+| 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | |
+| 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
+| 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |
 | 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B | |
 | 6 | Reference tasks, rule improvement loop, hardening | Control run C | |
 
