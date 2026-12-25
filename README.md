@@ -103,7 +103,7 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
 
-Planned and not built yet: the other five roles (researcher, architect-planner, plan reviewer, QA, analysis agent), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
+Planned and not built yet: the other six roles (researcher, architect-planner, plan reviewer, QA, analysis agent, product manager), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
 
 These repositories and folders take part in a run:
 

@@ -69,6 +69,7 @@ Rules for working with several repositories:
 | Executor | Writes the code and unit tests of one ticket | Ticket, scenarios, rules, pitfalls | Ticket branch and report | Edit scenarios, e2e, rules, other repositories |
 | Verifier | Independently checks a ticket: criteria, tests, diff | Ticket and diff, without the executor's conversation | Verdict with a reason code | Edit code |
 | Analysis agent | Finds recurring failure reasons, creates pitfalls, prepares rule PRs | Event journal | Pitfalls, PRs to the platform repository | Weaken checks |
+| Product manager | Speaks for the run in the Linear feature: moves its status, writes the daily summary, comments on what matters to people (9.2) | Epic progress and metrics from the orchestrator, notes of other agents, knowledge base | Posts | Write code or tickets, change the scope, approve the plan, accept the result |
 
 No agent has access to beads. The planner's plan, QA's bugs and the executor's `found_issues` come back as data in the role result, and the orchestrator, the only writer, records them as tickets.
 
@@ -101,7 +102,7 @@ specializations:
   infra:    { skills: [ci, compose], paths: [".github/**", "**/docker-compose*.yml", "**/Dockerfile"] }
 ```
 
-Model tiers by role (proposed): `strong` for the architect-planner, plan reviewer, verifier and analysis agent; `standard` for the executor, QA and researcher; `cheap` is reserved for mechanical steps such as summarising logs.
+Model tiers by role (proposed): `strong` for the architect-planner, plan reviewer, verifier and analysis agent; `standard` for the executor, QA, researcher and product manager; `cheap` is reserved for mechanical steps such as summarising logs.
 
 ## 4. Skills, rules and pitfalls
 
@@ -317,7 +318,8 @@ commanders: [ivan]
 
 The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, or files of the service repository. Files of a code repository need no source: agents see them in the worktree.
 
-- **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or matches no document, the run does not start.
+- **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or gives no document, the run does not start.
+- **Accepted documents only.** A source may name the text its documents must begin with (`starts_with`), for example `**Status:** accepted`. A document that begins differently is not given to agents, and the log names it. One that becomes accepted or stops being accepted during a run is a change like any other.
 - **Delivery.** Agents see the documents of their role as files in a separate read-only mount (12.1), with an index of titles; the task names only the index, so the context stays short (NFR-9). The files are outside the worktree, so they cannot be edited or get into a commit.
 - **Versions.** For every document the event journal records the id, the title, `updatedAt` and a hash of the text for the run. A change is a different hash, or a document added to or gone from a source; a new `updatedAt` with the same text is not a change.
 - **Change during a run (FR-8).** The orchestrator compares the sources with the snapshot on start and every 10 minutes (proposed). On a change it starts no new agent call and no merge for the affected tickets and asks a human: accept the new version or keep the old one for this epic. Affected are the tickets that name the document in their `Documents` field (11.4); a ticket without that field counts as affected by every document its roles receive. Closed tickets are not redone; the question says how many were closed on the old version. A check that fails because Linear is unreachable is logged and repeated, and the run goes on with the snapshot.
@@ -331,16 +333,18 @@ An agent decides what to say, the orchestrator says it (FR-73). A role result ma
 |---|---|---|
 | `question` | At once | A comment tagging the person of its area; a blocking one blocks the ticket until a reply |
 | `blocked` | At once | A comment with the reason, and the "blocked" label on the feature |
-| `status` | At once | Moves the feature, if the role may set that status |
+| `status` | At once | Moves the feature; the product manager only |
+| `comment` | At once | A comment in the feature; the product manager only |
 | `note` | In the daily summary | |
 
-- The statuses a role may set are listed in its role file (`linear_statuses`). The orchestrator refuses any other, and always refuses a move that approves the plan or accepts the result. The executor and the verifier have none: each sees one ticket of many, so it cannot judge the state of the feature.
+- Only the product manager moves the feature. The statuses it may set are listed in its role file (`linear_statuses`); the orchestrator refuses any other, and always refuses a move that approves the plan or accepts the result. The other roles have none: an executor or a verifier sees one ticket of many and cannot judge the state of the feature.
+- The orchestrator calls the product manager when the run starts or ends, when a gate of the whole epic passes or fails, when the whole run stops, and once a day for the summary. It gets the numbers computed by the orchestrator and does not compute its own. Its calls are in the event journal like any other. The run does not depend on it: a failed call is logged, and the next occasion calls it again.
 - A post names its author: the role and the ticket. Its text passes the secret scan first; a post with a finding is not published and becomes a signal.
 - Posts wait in the event journal until Linear confirms them, so an outage or a restart neither loses nor repeats one (how to make creation idempotent in the Linear API: to verify).
 
 ### 9.3 Access and the link to the feature
 
-- The Linear API token is the file `linear.token` in the data folder, under the same rules as account tokens (11.2). Only the orchestrator reads it. Its rights should be limited to the product's team (to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
+- The Linear API token is the file `linear.token` in the data folder, under the same rules as account tokens (11.2). Only the orchestrator reads it. It is a personal API key limited to the product's team: `Read` is enough for stage 2a; stage 2b also needs the rights to create comments and to update issues (for a feature that is a Linear project: to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
 - The feature of an epic is a Linear issue or a Linear project; its id is stored in the metadata of the beads epic (FR-6). Comments and statuses of a project work differently from those of an issue (to verify).
 
 ## 10. Cost tracking and efficiency
@@ -415,6 +419,7 @@ linear: { team: <id>, statuses: { ready: "...", audit: "...", plan_approval: "..
 knowledge:                                        # optional (9.1)
   - id: adr
     linear: { project: <id>, title_prefix: "ADR-" }   # or { issue: <id>, title_prefix: ... }
+    starts_with: "**Status:** accepted"             # optional; other documents are not given
     roles: [planner, executor, verifier]
   - id: prd
     linear: { document: <id> }
@@ -559,7 +564,7 @@ Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git r
 | 1 | Orchestrator skeleton: beads, one executor, ticket gate, event journal, restart recovery | One ticket goes from Ready to Closed by itself |
 | 2 | Verifier, merge queue, branch protection, parallel agents, account pool with a pause on limits | 10 tickets in parallel into an epic branch |
 | 2a | Knowledge base from Linear and the service repository, read only (9.1) | Agents work from the product's ADRs; a changed document stops the run with a question |
-| 2b | Posts of agents in Linear: comments, questions, blocks, statuses (9.2) | A human follows and unblocks a run from the Linear feature |
+| 2b | Posts of agents in Linear: comments, questions, blocks, statuses; the product manager role (9.2) | A human follows and unblocks a run from the Linear feature |
 | 3 | Researcher, planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
 | 4 | Linear: start from a feature status, daily summaries, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
 | 5 | Several repositories, contracts, manifest, QA in a browser, mutation and invariant gates, fast pitfall loop | **Stage B run** (40-60 tickets, frontend and backend) |
@@ -578,6 +583,11 @@ Decisions of 2026-12-23:
 - Tickets stay in beads only (FR-5 to FR-7).
 - Questions are published one by one, not in batches.
 
+Decisions of 2026-12-25:
+
+- Agents do not receive an ADR that is not accepted.
+- The feature in Linear is led by a separate role, the product manager.
+
 ## 13. Open questions
 
 - [ ] Confirm the skill format: existing Claude Code skills as the basis with a neutral source (section 4).
@@ -588,5 +598,3 @@ Decisions of 2026-12-23:
 - [ ] Whether an account needs a ceiling on simultaneous calls and a utilisation threshold below 100% (FR-10, FR-15), so that parallel tickets do not exhaust one window at once. Today `limits.parallel` is the only ceiling and an account is used until it reports a limit (section 5).
 - [ ] Which off-the-shelf UI over beads to use for viewing tickets.
 - [ ] The correct English spelling of the trial project's name (written here as "Modul Steel").
-- [ ] Whether agents receive an ADR that is not accepted yet. Its status is text inside the document, so today every document that matches the source is given as it is (section 9.1).
-- [ ] Which statuses each role may set (section 9.2).

@@ -126,7 +126,7 @@ Everything runs in containers under Docker Compose, so the same configuration wo
 | Orchestrator | The outer run loop, scheduler, merge queue, escalations, summaries, reports | no |
 | Provider adapter | Launching an agent with a role and model tier, receiving the result in a fixed format, building tool-specific files from neutral rules | yes, the only place |
 | Account pool | Tokens, tracking limits and windows, handing out an account with headroom | no (the token format is set by the adapter) |
-| Role agents | Seven roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent; roles are described as data | no |
+| Role agents | Eight roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent, product manager; roles are described as data | no |
 | Beads | Tickets, dependencies, the ready-to-work list; one database written only by the orchestrator | no |
 | Linear | Features, milestones, summary, questions to people and other posts of agents, knowledge base documents | no |
 | Code repositories | Code, unit tests, migrations, project and module rules (`AGENTS.md`) | no |
@@ -246,7 +246,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 ### 6.13 Roles and quality
 
-- **FR-53.** The system has seven roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent. The executor has specializations by ticket area (frontend, backend, database, infrastructure); their list is defined as data in the stack layer.
+- **FR-53.** The system has eight roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent, product manager. The executor has specializations by ticket area (frontend, backend, database, infrastructure); their list is defined as data in the stack layer.
 - **FR-54.** Acceptance criteria are stored as Gherkin scenarios in the service repository, and each scenario has an identifier. Scenarios are approved by a human; the executor does not edit them. Running them through Cucumber remains a project profile option.
 - **FR-55.** E2e tests are written by QA before implementation, one feature at a time before its tickets. There is a test for each scenario, and it fails before the implementation.
 - **FR-56.** Mutation tests are part of the gates. On a ticket, mutations run on changed lines with a threshold of 70% killed mutants (proposed). A full mutation run happens before the epic is delivered.
@@ -260,8 +260,8 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 - **FR-61.** A product has a responsibility map: question area and the person in Linear. The agent states the area of the question, the orchestrator tags the right person. A question without an area goes to the default responsible person.
 - **FR-62.** Questions, blocks and status changes are published at once; everything else agents report goes into the daily summary. Blocked tickets wait, the rest continue.
 - **FR-63.** A human can pause the run with one command without losing state.
-- **FR-72.** The project profile names the documents of the knowledge base, in Linear or in the service repository, and the roles that receive each of them. Agents get them read-only. The version of every document used is recorded for the run.
-- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Approving the plan and accepting the result stay with a human: no agent post can do either.
+- **FR-72.** The project profile names the documents of the knowledge base, in Linear or in the service repository, and the roles that receive each of them. Agents get them read-only. A document whose decision is not accepted yet is not given to agents. The version of every document used is recorded for the run.
+- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Approving the plan and accepting the result stay with a human: no agent post can do either.
 
 ### 6.15 Costs and efficiency
 
@@ -342,7 +342,7 @@ V1 is ready when the component acceptance tests (9.1) pass and the three stages 
 - [ ] An epic touching two repositories is delivered as a set of linked pull requests with a list of commits verified together. A breaking API contract change is caught by the check.
 - [ ] A Linear feature with the status "ready for development" starts a run. The system moves the feature across statuses and publishes a summary, not tickets.
 - [ ] An agent's question appears in the Linear feature tagging the person from the responsibility map; the answer unblocks the tickets.
-- [ ] A knowledge base document kept in Linear reaches the roles named in the profile and no other role; an agent cannot change it, and it never appears in a ticket's diff.
+- [ ] A knowledge base document kept in Linear reaches the roles named in the profile and no other role; an ADR that is not accepted reaches no role; an agent cannot change a document, and it never appears in a ticket's diff.
 - [ ] A knowledge base document edited in Linear during a run pauses the affected tickets and raises a question; the new text is not used before the answer.
 - [ ] An agent's comment and status change appear in the Linear feature without a human; an attempt of an agent to approve the plan or accept the result is refused. The Linear token is absent from containers, prompts, logs and reports.
 - [ ] The "e2e before code" gate: a scenario without a test, or a test that passes before the implementation, stops the feature's tickets from starting.
