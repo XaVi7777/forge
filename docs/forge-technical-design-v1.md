@@ -13,7 +13,7 @@ Forge works not with one repository but with a product workspace: code repositor
 | Forge platform repository | Orchestrator, provider adapter, role descriptions, skills and rules by layer, stack templates, reference tasks | People, and the slow loop through PRs |
 | Product service repository | Project profile, beads tracker, Gherkin scenarios, API contracts, data model with invariants, responsibility map, project pitfalls, version manifest, shared compose and e2e tests, cost journal extracts | The orchestrator and the planning, QA and analysis agents |
 | Code repositories | Product code, unit tests, migrations, `AGENTS.md` | Executors through ticket branches |
-| Data folder on the machine | Event journal (SQLite), working copies, agent logs, account tokens, the Linear token, knowledge base snapshots | The orchestrator only |
+| Data folder on the machine | Event journal (SQLite), working copies, agent logs, account tokens, `.env` with the keys of external services, knowledge base snapshots | The orchestrator only |
 
 Layout of the service repository:
 
@@ -344,7 +344,8 @@ An agent decides what to say, the orchestrator says it (FR-73). A role result ma
 
 ### 9.3 Access and the link to the feature
 
-- The Linear API token is the file `linear.token` in the data folder, under the same rules as account tokens (11.2). Only the orchestrator reads it. It is a personal API key limited to the product's team: `Read` is enough for stage 2a; stage 2b also needs the rights to create comments and to update issues (for a feature that is a Linear project: to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
+- Keys of external services that the orchestrator itself uses live in one file, `.env` in the data folder, as `NAME=value` lines; Linear is `LINEAR_API_KEY`. The platform repository holds `.env.example` with every name, what it is for and where to get it, so a new person copies it and fills in their own keys. A variable already set in the environment of the process wins over the file, for servers and Docker Compose. The file has 600 permissions, checked like a token file (11.2); it lies outside every repository, and its values never enter a container. If a key the profile needs is missing, the run does not start, and the message names the variable and the file. Account tokens stay separate files, because there can be any number of them and each is replaced on its own (11.2). Product secrets are another file (12.1), because containers do get them.
+- The Linear key is a personal API key limited to the product's team: `Read` is enough for stage 2a; stage 2b also needs the rights to create comments and to update issues (for a feature that is a Linear project: to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
 - The feature of an epic is a Linear issue or a Linear project; its id is stored in the metadata of the beads epic (FR-6). Comments and statuses of a project work differently from those of an issue (to verify).
 
 ## 10. Cost tracking and efficiency
