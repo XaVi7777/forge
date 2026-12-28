@@ -86,7 +86,7 @@ flowchart LR
 | Restart recovery | **Works.** A killed run continues from the ticket statuses |
 | Account pool and limits | **Works** with a scripted agent; a really exhausted subscription has not been observed yet |
 | Sandbox with a closed network | **Works** |
-| Product documents (ADR, PRD, contracts) for agents | **Works** with a scripted agent: read from Linear or the service repository. Not tried with a real agent yet |
+| Product documents (ADR, PRD, contracts) for agents | **Works**: read from Linear or the service repository. Tried with a real agent on two tickets and seven ADRs from Linear (2026-12-28) |
 | Posting to Linear, pull requests, push to a remote | Not built |
 
 What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a toy Node.js library (three independent tickets and one depending on two of them) was closed in 2 minutes 12 seconds, every ticket on the first attempt, with Claude Sonnet as the executor and Claude Opus as the verifier, all in containers with the closed network. Returns, verifier rejections, merge conflicts and limit pauses are covered only by automated tests with a scripted agent.
@@ -576,7 +576,7 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 0 | Manual checks: beads, subscription limits, headless login, provider terms | A go, or a change of design | Done |
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
-| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Built; not tried with a real agent |
+| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Built; tried on 2 tickets with a real agent |
 | 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | Next |
 | 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
 | 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |
