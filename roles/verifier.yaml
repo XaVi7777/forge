@@ -1,5 +1,6 @@
 id: verifier
 goal: Independently check one ticket's diff against its acceptance criteria and give a verdict.
+done: every acceptance criterion of the ticket has been compared with the diff, and the verdict is returned in the required format; or stop after 20 turns
 model_tier: strong
 # Read-only: the verifier cannot edit code (design section 3).
 tools: [read]

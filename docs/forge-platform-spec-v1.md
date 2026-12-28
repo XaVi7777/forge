@@ -6,7 +6,7 @@ Forge is the working name of the platform. How it is built inside (branches, rol
 
 ## 1. Purpose and V1 scope
 
-Forge takes a product's PRD, requirements specification and design mockups as input and develops the product from scratch in one or several repositories. It audits the input, splits an epic into 100-150 tickets, runs autonomously for 3-4 days and delivers verified code as a pull request. A human takes part at two points: answering the blocking questions of the plan, if there are any, and accepting the result.
+Forge takes a product's PRD, requirements specification and design mockups as input and develops the product from scratch in one or several repositories. It audits the input, splits an epic into 100-150 tickets, runs autonomously for 3-4 days and delivers verified code as a pull request. A human takes part at two points: answering the questions only people can answer, and releasing `dev` into `main`.
 
 **Goal.** Minimum human involvement with verifiable quality of the result. The platform is universal across stacks, languages and product types: everything stack-specific lives in the project profile and rule sets, and the core knows nothing about the stack.
 
@@ -93,7 +93,7 @@ The outer loop and all state belong to the orchestrator, and the AI provider is 
 ```mermaid
 flowchart TB
   Linear["Linear<br/>features, statuses, questions with tags"]
-  Human["Human<br/>answers questions, accepts result"]
+  Human["Human<br/>answers questions, releases"]
   Orch["Orchestrator<br/>scheduler: hardware, limits, graph<br/>merge queue, escalations, reports"]
   Pool["Account pool<br/>tokens, limits, windows"]
   Adapter["Provider adapter<br/>V1: Claude"]
@@ -167,7 +167,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 - **FR-5.** Agent tickets are kept in beads. There is one tracker for the whole product: a single beads database (Dolt) in the product service repository. Its state is pushed to the repository's remote as `refs/dolt/data`, not into the code branches, and does not trigger CI.
 - **FR-6.** Linear holds features and milestones, the human level. The beads epic records the Linear feature identifier; this is the only junction point.
-- **FR-7.** Downwards: Forge watches the product's Linear team and itself chooses the next feature among the issues nobody has started. The product manager role decides which are development work that can be done now; an issue blocked by an unfinished one, or assigned to somebody other than the owner of the key, is never taken. The same role judges whether a blocker really prevents the development; if not, Forge says so in a comment, and a human decides about the link. No label or status has to be set by a human. Upwards only the feature level goes to Linear: a summary with the percentage of closed tickets, feature status change, links, questions to people and other posts of agents (FR-73). Tickets are not duplicated in Linear.
+- **FR-7.** Downwards: Forge watches the product's Linear team and itself chooses the next feature among the issues nobody has started. The product manager role decides which are development work that can be done now; an issue blocked by an unfinished one, or assigned to somebody other than the owner of the key, is never taken. The same role judges whether a blocker really prevents the development; if not, Forge says so in a comment; if a decision of the team is missing, it proposes one there; if an answer of the customer is missing, it asks for it (FR-61). A human decides about the link. No label or status has to be set by a human. Upwards only the feature level goes to Linear: a summary with the percentage of closed tickets, feature status change, links, questions to people and other posts of agents (FR-73). Tickets are not duplicated in Linear.
 - **FR-8.** On a disagreement about scope and priorities Linear wins; on execution progress beads wins. A change to the feature description or to a knowledge base document (FR-72) during a run is not applied silently: the orchestrator pauses the run for the affected tickets and raises a question to a human.
 - **FR-9.** Only the orchestrator writes to beads, and it writes to one database; agents have no access to the tracker. A ticket is claimed atomically in that database, so one ticket cannot end up with two agents.
 
@@ -193,7 +193,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 ### 6.6 Verification and escalations
 
-- **FR-21.** A ticket's result is checked by a separate verifier agent with a clean context, not the author. The verifier relies on the automated checks from the project profile and the ticket's acceptance criteria.
+- **FR-21.** The result is checked by separate agents with a clean context, not the author: by default the finished epic as a whole, against its requirements and for security; by a setting also every ticket. They rely on the automated checks from the project profile and the ticket's acceptance criteria.
 - **FR-22.** An agent cannot weaken a check in order to pass: deleting or skipping a test, disabling a lint rule, lowering the coverage threshold or editing e2e expectations is rejected by an automated diff check and requires a human decision.
 - **FR-23.** A ticket that fails verification 3 times in a row (proposed) is taken from the executor: the orchestrator tries to replan (split it, change the approach) and, if that does not help, escalates to a human. The rest of the epic continues meanwhile.
 - **FR-24.** A contradiction in the specification found along the way is not resolved silently: the agent records it, the affected tickets are blocked, the question goes to a human.
@@ -237,12 +237,12 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 - **FR-47.** A product is a workspace of one or several code repositories and one product service repository. A monorepo remains a special case; on a greenfield start the system may propose it.
 - **FR-48.** A ticket belongs to exactly one repository. A change across several repositories is cut by the planner into a contract ticket and per-repository tickets.
 - **FR-49.** API contracts are stored in the service repository. Clients and types are generated from them. A breaking contract change is caught by a dedicated check.
-- **FR-50.** Epic acceptance goes as a set of linked pull requests and a common report that records which commits were verified together. The set is merged in one operation after human approval.
+- **FR-50.** Epic acceptance goes as a set of linked pull requests and a common report that records which commits were verified together. The set is merged into `dev` without a human when the check of the whole epic and the workflows of the repositories are green.
 
 ### 6.12 Branches
 
 - **FR-51.** Git flow is used: `main` (tagged releases), `dev`, an epic branch from `dev`, ticket branches from the epic branch, release branches from `dev`. The epic branch is created with the same name in all affected repositories.
-- **FR-52.** A ticket is merged into the epic branch as one commit, and only the orchestrator does this. The epic into `dev` and the release into `main` are merged by a human through a pull request.
+- **FR-52.** A ticket is merged into the epic branch as one commit, and only the orchestrator does this. The epic is merged into `dev` by the orchestrator through a pull request, after the check of the whole epic; the release into `main` only by a human.
 
 ### 6.13 Roles and quality
 
@@ -257,11 +257,11 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 ### 6.14 Linear and people
 
 - **FR-60.** All communication with people happens in Linear: the system moves features across statuses, publishes a daily summary and the run report, asks questions.
-- **FR-61.** A product has a responsibility map: question area and the person in Linear. The agent states the area of the question, the orchestrator tags the right person. A question without an area goes to the default responsible person.
+- **FR-61.** A product has a responsibility map: question area and the person in Linear. The agent states the area of the question, the orchestrator tags the right person. A question without an area goes to the default responsible person. A question only the customer can answer becomes an issue of its own with the label of such questions, assigned to that person, and blocks the feature.
 - **FR-62.** Questions, blocks and status changes are published at once; everything else agents report goes into the daily summary. Blocked tickets wait, the rest continue.
 - **FR-63.** A human can pause the run with one command without losing state.
 - **FR-72.** The project profile names the documents of the knowledge base, in Linear or in the service repository, and the roles that receive each of them. Agents get them read-only. A document whose decision is not accepted yet is not given to agents. The version of every document used is recorded for the run.
-- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Answering a blocking question and accepting the result stay with a human: no agent can do either.
+- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Answering a blocking question and merging into `main` stay with a human: no agent can do either.
 
 ### 6.15 Costs and efficiency
 
@@ -310,7 +310,7 @@ A ticket counts as closed only when the orchestrator has automatically confirmed
 6. Mutation tests on changed lines: at least 70% of mutants killed (proposed).
 7. If the ticket changes the database schema: the migration applies to an empty database and to a previous-version database, rolls back, and database invariants hold.
 8. If the ticket changes an API contract: the breaking change check passes, and clients and types are regenerated.
-9. A verifier agent with a clean context has checked the diff against the acceptance criteria, rules and area pitfalls and returned the verdict "accepted" in the fixed format.
+9. A verifier agent with a clean context has checked the diff against the acceptance criteria, rules and area pitfalls. By default this and item 2's linter are done once, for the whole epic, before it is merged into `dev` (FR-21).
 10. The change has passed the merge queue: rebased onto the fresh epic branch, items 2-6 green again on top of it, the branch merged as one commit.
 11. The scanner found no secrets in the diff.
 12. The ticket is closed in beads with a report: what was done, links to commits and tests, time and tokens spent. Problems found along the way are filed as new tickets.
@@ -344,7 +344,7 @@ V1 is ready when the component acceptance tests (9.1) pass and the three stages 
 - [ ] An agent's question appears in the Linear feature tagging the person from the responsibility map; the answer unblocks the tickets.
 - [ ] A knowledge base document kept in Linear reaches the roles named in the profile and no other role; an ADR that is not accepted reaches no role; an agent cannot change a document, and it never appears in a ticket's diff.
 - [ ] A knowledge base document edited in Linear during a run pauses the affected tickets and raises a question; the new text is not used before the answer.
-- [ ] An agent's comment and status change appear in the Linear feature without a human; a plan with a blocking question does not start before a human answers; an agent cannot accept the result. The Linear token is absent from containers, prompts, logs and reports.
+- [ ] An agent's comment and status change appear in the Linear feature without a human; a plan with a blocking question does not start before a human answers; an epic with a blocking finding is not merged; nothing Forge does reaches `main`. The Linear token is absent from containers, prompts, logs and reports.
 - [ ] The "e2e before code" gate: a scenario without a test, or a test that passes before the implementation, stops the feature's tickets from starting.
 - [ ] Mutation gate: a ticket with a deliberately weak test is returned to the executor with the list of surviving mutants.
 - [ ] Database invariants: a scenario that violates an invariant fails the gate. A migration that does not apply to a previous-version database or does not roll back is rejected.

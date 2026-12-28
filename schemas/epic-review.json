@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": { "type": "string", "description": "What was checked and the outcome, two or three sentences" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "blocking", "file", "description", "acceptance"],
+        "properties": {
+          "title": { "type": "string", "description": "What to fix, as the title of a ticket" },
+          "blocking": { "type": "boolean" },
+          "file": { "type": ["string", "null"] },
+          "description": { "type": "string", "description": "What is wrong, where, and what happens because of it" },
+          "acceptance": { "type": "array", "items": { "type": "string" }, "description": "Facts that a test or a reader of the diff can check once it is fixed" }
+        }
+      }
+    }
+  }
+}

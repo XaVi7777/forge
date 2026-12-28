@@ -24,7 +24,7 @@ export interface Plan {
     description: string;
     acceptance: string[];
   }[];
-  questions: { text: string; blocking: boolean }[];
+  questions: { text: string; blocking: boolean; /** Who has to answer; without it, the team. */ to?: "team" | "customer"; area?: string | null; title?: string | null }[];
   assumptions: string[];
   out_of_scope: string[];
 }
@@ -50,6 +50,8 @@ export interface PlannerDeps {
   feature: (id: string) => Promise<Feature>;
   dataDir: string;
   runId: string;
+  /** The areas questions are sorted by (FR-61). */
+  areas?: string[];
   /** What git needs to read the repositories, if they are private. */
   gitEnv?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
@@ -138,6 +140,7 @@ export function createPlanner(deps: PlannerDeps) {
     const parts = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "",
       `Repositories: ${profile.repos.map((r) => r.id).join(", ")}`, "",
+      ...(deps.areas?.length ? [`Areas of questions: ${deps.areas.join(", ")}`, ""] : []),
       `Feature ${feature.id}: ${feature.title}`, "", feature.description,
     ];
     const documents = knowledge?.note(role.id, []);
@@ -198,7 +201,8 @@ export function createPlanner(deps: PlannerDeps) {
       const { feature, plan } = draft;
       if (plan.questions.some((q) => q.blocking)) throw new Error(`The plan of ${id} has blocking questions: answer them with --remarks first`);
       const epic = await tracker.createEpic({
-        feature: id, title: feature.title, description: `${feature.url}\n\n${plan.summary}`,
+        feature: id, title: feature.title, // What the whole epic is checked against when its tickets are closed (gate 8).
+        description: [feature.url, feature.description, plan.summary, ...list("Out of scope", plan.out_of_scope), ...list("Assumptions", plan.assumptions)].join("\n\n"),
         tickets: plan.tickets.map((t) => ({
           key: t.key, title: t.title, description: t.description, acceptance: t.acceptance.map((a) => `- ${a}`).join("\n"), dependsOn: t.depends_on,
           labels: [`repo:${t.repo}`, `area:${t.area}`, ...t.documents.map((d) => `doc:${d}`)],

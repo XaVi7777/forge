@@ -4,14 +4,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { openAccountPool, type AccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
-import { loadProfile, loadRole, loadSettings, pollSeconds } from "./config.ts";
+import { loadOwners, loadProfile, loadRole, loadSettings, pollSeconds } from "./config.ts";
 import { openKeys } from "./env.ts";
 import { deliver, gitAuth, githubRepo } from "./github.ts";
 import { openJournal, type Journal } from "./journal.ts";
 import { openKnowledge, type Knowledge } from "./knowledge.ts";
 import { linearClient } from "./linear.ts";
 import { lockDataDir } from "./lock.ts";
-import { createOrchestrator, type RunSummary } from "./orchestrator.ts";
+import { completeEpic, type EpicSummary } from "./epic.ts";
+import { createOrchestrator } from "./orchestrator.ts";
 import { createPlanner, planText } from "./planner.ts";
 import { dockerSandbox, type Sandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
@@ -88,7 +89,8 @@ const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
 const summary = await runEpic(values.epic!, { pool, journal, sandbox, knowledge });
 journal.close();
 unlock();
-console.log(`Stopped (${summary.stopped}): ${summary.closed} closed, ${summary.blocked} blocked`);
+console.log(`Stopped (${summary.stopped}): ${summary.closed} closed, ${summary.blocked} blocked${summary.accepted ? ". The epic branch passed the check of the whole epic" : ""}`);
+for (const r of summary.remarks) console.log(`Noticed, not fixed: ${r}`);
 if (summary.stopped === "knowledge_changed") {
   console.log("The product documents changed (see above). Run again with --knowledge accept to use the new versions, or --knowledge keep to finish this epic on the old ones");
 }
@@ -109,21 +111,20 @@ async function documentsOf(id: string, decision?: "accept" | "keep"): Promise<Kn
   return knowledge;
 }
 
-async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal; sandbox: Sandbox; knowledge?: Knowledge }): Promise<RunSummary> {
-  return createOrchestrator({
-    ...on,
+async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal; sandbox: Sandbox; knowledge?: Knowledge }): Promise<EpicSummary> {
+  const common = {
+    ...on, profile, settings, dataDir, epicId, log,
     tracker: beadsTracker(serviceDir),
     adapter: claudeAdapter({ sandbox: on.sandbox }),
     workspace: gitWorkspace(dataDir, `epic/${epicId}`, gitEnv),
-    profile,
-    settings,
-    role: await loadRole("executor"),
-    verifier: await loadRole("verifier"),
-    dataDir,
-    epicId,
     runId: `run-${new Date().toISOString()}`,
-    log,
-  }).run();
+  };
+  const orchestrator = createOrchestrator({ ...common, role: await loadRole("executor"), verifier: await loadRole("verifier") });
+  return completeEpic({
+    ...common, runTickets: orchestrator.run,
+    reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
+    sleepUntil: async (at) => void (await sleep(Math.max(0, at.getTime() - Date.now()))),
+  });
 }
 
 /** `forge watch`: works through the features of the Linear team until it is stopped (design 9.4). */
@@ -132,6 +133,10 @@ async function watch(): Promise<never> {
   linear(); // a missing key is reported now, not after the first feature
   if (profile.repos.some((r) => githubRepo(r.url))) keys.get("GITHUB_TOKEN");
   settings.watch.poll_seconds = pollSeconds(values.poll, keys.names("FORGE_POLL_SECONDS").includes("FORGE_POLL_SECONDS") ? keys.get("FORGE_POLL_SECONDS") : undefined, settings.watch.poll_seconds);
+  const owners = await loadOwners(serviceDir);
+  if (profile.linear.customer_label && !owners) throw new Error("product.yaml names linear.customer_label, but there is no owners.yaml that says who gets the questions");
+  for (const name of owners ? new Set([owners.default, ...Object.values(owners.areas ?? {})]) : []) await linear().user(name);
+  const areas = Object.keys(owners?.areas ?? {});
   const tracker = beadsTracker(serviceDir);
   const pool = openPool();
   const journal = openJournal(join(dataDir, "forge.db"));
@@ -139,13 +144,16 @@ async function watch(): Promise<never> {
   const common = { tracker, journal, pool, profile, settings, dataDir, log, adapter: claudeAdapter({ sandbox }), runId: `watch-${new Date().toISOString()}` };
   const plannerRole = await loadRole("planner");
   const watcher = createWatcher({
-    ...common, linear, secrets,
+    ...common, linear, secrets, owners,
     role: await loadRole("product-manager"),
-    planner: async (id) => createPlanner({ ...common, role: plannerRole, gitEnv, feature: (f) => linear().feature(f), knowledge: await documentsOf(id, "accept") }),
+    planner: async (id) => createPlanner({ ...common, role: plannerRole, gitEnv, areas, feature: (f) => linear().feature(f), knowledge: await documentsOf(id, "accept") }),
     run: async (epic, decision) => runEpic(epic, { pool, journal, sandbox, knowledge: await documentsOf(epic, decision) }),
-    deliver: (epic, feature) => deliver({
+    deliver: (epic, feature, remarks) => deliver({
       dataDir, repos: profile.repos, branch: `epic/${epic}`, token: () => keys.get("GITHUB_TOKEN"), title: `${feature.id}: ${feature.title}`,
-      body: `Built by Forge from ${feature.id}, epic ${epic}: one commit per ticket. Every ticket passed the project's checks and an independent verifier; a human accepts the whole.`,
+      body: [
+        `Built by Forge from ${feature.id}, epic ${epic}: one commit per ticket. The branch as a whole passed the project's checks, a check against the requirements and a security review.`,
+        ...(remarks.length > 0 ? [`**Noticed, not fixed**\n${remarks.map((r) => `- ${r}`).join("\n")}`] : []),
+      ].join("\n\n"),
     }),
   });
   log(`watching the Linear team ${profile.linear.team} every ${settings.watch.poll_seconds} s`);

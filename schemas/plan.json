@@ -27,8 +27,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["text", "blocking"],
-        "properties": { "text": { "type": "string" }, "blocking": { "type": "boolean" } }
+        "required": ["text", "blocking", "to", "area", "title"],
+        "properties": {
+          "text": { "type": "string" },
+          "blocking": { "type": "boolean" },
+          "to": { "enum": ["team", "customer"], "description": "Who has to answer" },
+          "area": { "type": ["string", "null"], "description": "One of the areas of questions, or null if none fits" },
+          "title": { "type": ["string", "null"], "description": "For a question to the customer: the title of its issue" }
+        }
       }
     },
     "assumptions": { "type": "array", "items": { "type": "string" } },

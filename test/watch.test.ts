@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentResult } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, pollSeconds } from "../src/config.ts";
-import type { Candidate, Reply } from "../src/linear.ts";
-import type { RunSummary } from "../src/orchestrator.ts";
+import type { Candidate, Question, Reply } from "../src/linear.ts";
+import type { EpicSummary } from "../src/epic.ts";
 import { createPlanner, type Plan } from "../src/planner.ts";
 import { createWatcher } from "../src/watch.ts";
 import { answer, fakeAdapter, fixture } from "./helpers.ts";
@@ -11,7 +11,7 @@ import { answer, fakeAdapter, fixture } from "./helpers.ts";
 const issue = (id: string, over: Partial<Candidate> = {}): Candidate => ({
   id, title: `Title ${id}`, description: `Text ${id}`, url: "u", priority: "High", project: null, labels: [], taken: false, blockedBy: [], ...over,
 });
-type Choice = { feature: string | null; reason: string; links: { feature: string; blocker: string; blocks: boolean; reason: string; comment: string }[] };
+type Choice = { feature: string | null; reason: string; links: { feature: string; blocker: string; kind: string; reason: string; area: string | null; title: string; text: string }[] };
 const plan = (keys: string[], blocking: string[] = []): Plan => ({
   summary: "s", assumptions: [], out_of_scope: ["No PIN"], questions: blocking.map((text) => ({ text, blocking: true })),
   tickets: keys.map((key) => ({ key, title: `Do ${key}`, repo: "app", area: "backend", depends_on: [], documents: [], description: "d", acceptance: ["works"] })),
@@ -21,13 +21,16 @@ const plan = (keys: string[], blocking: string[] = []): Plan => ({
 async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`) {
   const f = await fixture([]);
   const pool = (await f.accounts(["a"])).open();
-  const linear = { issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], down: false };
+  const linear = { issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], answers: new Map<string, string>(), down: false };
   const up = () => assert.ok(!linear.down, "Linear is down");
   const client = {
     candidates: async () => (up(), linear.issues),
-    comment: async (on: string, id: string, body: string) => {
+    user: async () => ({ id: "u", url: "u" }),
+    ask: async (q: Question) => (up(), void linear.asked.push(q)),
+    answers: async () => (up(), linear.answers),
+    comment: async (on: string, id: string, body: string, tags: string[] = []) => {
       up();
-      if (!linear.comments.some((c) => c.id === id)) linear.comments.push({ id, issue: on, body });
+      if (!linear.comments.some((c) => c.id === id)) linear.comments.push({ id, issue: on, body: [...tags.map((t) => `@${t}`), body].join(" ") });
     },
     replies: async (id: string) => (up(), linear.replies[id] ?? []),
     move: async (id: string, status: string) => {
@@ -40,7 +43,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
   };
   const tasks: string[] = [];
   const settings = await loadSettings();
-  const profile = { ...(await loadProfile(f.service)), linear: { team: "MOD" } };
+  const profile = { ...(await loadProfile(f.service)), linear: { team: "MOD", customer_label: "Customer" } };
   const base = {
     journal: f.journal, pool, settings, dataDir: f.dataDir, runId: "watch",
     adapter: {
@@ -56,18 +59,18 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
   const pm = await loadRole("product-manager");
   const agent = fakeAdapter(async (req, call) => answer(req, work(call)));
   const runs: { epic: string; decision?: string }[] = [];
-  const ends: RunSummary[] = [];
+  const ends: EpicSummary[] = [];
   const open = () => createWatcher({
-    ...base, tracker: f.tracker, profile, linear: () => client, role: pm, secrets: () => ["No PIN"],
+    ...base, tracker: f.tracker, profile, linear: () => client, role: pm, owners: { default: "ivan", areas: { it: "artem" } }, secrets: () => ["No PIN"],
     planner: async () => {
       if (it.broken-- > 0) throw new Error("no documents");
       return createPlanner({ ...base, tracker: f.tracker, profile, role, feature: client.feature });
     },
     run: async (epic, decision) => {
       runs.push({ epic, decision });
-      return ends.shift() ?? (await f.orchestrator(agent, { attempts: 1 }, {}, { pool }, {}, epic)).run();
+      return ends.shift() ?? f.complete(agent, { attempts: 1 }, epic);
     },
-    deliver: async (epic) => [`app: branch epic/${epic}`],
+    deliver: async (epic) => ({ lines: [`app: branch epic/${epic}`], merged: true }),
   });
   const say = (body: string, secondsAgo = 120) => (linear.replies[linear.comments.at(-1)!.id] = [{ id: "r", body, createdAt: new Date(Date.now() - secondsAgo * 1000).toISOString() }]);
   const it = { ...f, linear, tasks, open, say, runs, ends, agent, broken: 0 };
@@ -75,7 +78,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
 }
 
 test("a feature goes from Linear to a delivered epic by itself, and the next one follows", async () => {
-  const w = await watching([issue("MOD-1", { blockedBy: [{ id: "MOD-9", title: "Hosting", description: "", comments: [] }] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
+  const w = await watching([issue("MOD-1", { blockedBy: [{ id: "MOD-9", title: "Hosting", description: "", labels: [], comments: [] }] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
   assert.equal(await w.open().step(), true);
   assert.match(w.tasks[0]!, /^product-manager[\s\S]*MOD-3[\s\S]*MOD-4/);
   assert.match(w.tasks[0]!, /## Blocked issues[\s\S]*MOD-1[\s\S]*## What blocks them[\s\S]*MOD-9: Hosting/);
@@ -85,7 +88,7 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.match(w.linear.comments[0]!.body, /\[removed\]/, "a key never reaches Linear");
 
   assert.equal(await w.open().step(), true, "a new process goes on");
-  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-3 In Review"]);
+  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-3 Done"]);
   assert.match(w.linear.comments[1]!.body, /branch epic\//);
   assert.equal(await w.open().step(), false);
   assert.equal(await w.open().step(), false);
@@ -103,7 +106,7 @@ test("a blocking question waits for its answer without holding other features", 
 
   await watcher.step(); // chooses MOD-4
   await watcher.step(); // builds it
-  assert.deepEqual(w.linear.moves, ["MOD-4 In Progress", "MOD-4 In Review"]);
+  assert.deepEqual(w.linear.moves, ["MOD-4 In Progress", "MOD-4 Done"]);
 
   w.linear.replies[asked] = [{ id: "r", body: "better-auth", createdAt: new Date().toISOString() }];
   assert.equal(await watcher.step(), false, "the author may still be writing");
@@ -124,14 +127,14 @@ test("tickets that failed for good are asked about, and the answer gives them ne
   await watcher.step();
   await watcher.step();
   assert.match(w.agent.requests[1]!.task, /Write ok\./);
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
 test("changed documents are decided by a word in the thread", async () => {
   const w = await watching([issue("MOD-3")], ["MOD-3", plan(["a"])]);
   const watcher = w.open();
   await watcher.step();
-  w.ends.push({ closed: 0, blocked: 0, stopped: "knowledge_changed" });
+  w.ends.push({ closed: 0, blocked: 0, stopped: "knowledge_changed", accepted: false, remarks: [] });
   await watcher.step();
   w.say("Hm, accept or keep?");
   await watcher.step();
@@ -139,7 +142,7 @@ test("changed documents are decided by a word in the thread", async () => {
   w.say("Keep");
   await watcher.step();
   assert.equal(w.runs.at(-1)!.decision, "keep");
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
 test("a plan that cannot be made is reported once; what Linear did not take is sent later, once", async () => {
@@ -161,7 +164,7 @@ test("a plan that cannot be made is reported once; what Linear did not take is s
   assert.equal(w.runs.length, 1, "nothing goes on without Linear");
   w.linear.down = false;
   await watcher.step();
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
   assert.equal(w.linear.comments.filter((c) => /finished/.test(c.body)).length, 1);
 });
 
@@ -181,20 +184,20 @@ test("a failure before the plan neither chooses again nor loses the answer", asy
 });
 
 test("a link that does not really block is pointed out once, and the issue waits until people remove it", async () => {
-  const blockedBy = ["MOD-22", "MOD-23"].map((id) => ({ id, title: "T", description: "", comments: ["The server is ready"] }));
-  const doubt = (feature: string, blocker: string, blocks = false) => ({ feature, blocker, blocks, reason: "r", comment: `Remove ${blocker}, No PIN` });
-  const none: Choice = { feature: "MOD-26", reason: "r", links: [doubt("MOD-26", "MOD-22"), doubt("MOD-26", "MOD-23", true), doubt("MOD-26", "MOD-99"), doubt("MOD-5", "MOD-22")] };
+  const blockedBy = ["MOD-22", "MOD-23"].map((id) => ({ id, title: "T", description: "", labels: [], comments: ["The server is ready"] }));
+  const doubt = (feature: string, blocker: string, kind = "settled") => ({ feature, blocker, kind, reason: "r", area: "it", title: `Ask ${blocker}`, text: `About ${blocker}, No PIN` });
+  const none: Choice = { feature: "MOD-26", reason: "r", links: [doubt("MOD-26", "MOD-22"), doubt("MOD-26", "MOD-23", "decision"), doubt("MOD-26", "MOD-99"), doubt("MOD-5", "MOD-22")] };
   const w = await watching([issue("MOD-26", { blockedBy })], [none, none, "MOD-26", plan(["a"])]);
   const watcher = w.open();
   assert.equal(await watcher.step(), false, "a blocked issue is never started, whatever the agent says");
   assert.match(w.tasks[0]!, /The server is ready/);
-  assert.deepEqual(w.linear.comments.map((c) => [c.issue, c.body]), [["MOD-26", "Remove MOD-22, [removed]"]]);
+  assert.deepEqual(w.linear.comments.map((c) => [c.issue, c.body]), [["MOD-26", "@artem About MOD-22, [removed]"], ["MOD-26", "@artem About MOD-23, [removed]"]]);
   assert.equal(await watcher.step(), false);
   assert.equal(w.tasks.length, 1, "nothing changed, nothing to judge");
 
   w.linear.issues = [issue("MOD-26", { blockedBy, description: "new" })];
   await w.open().step();
-  assert.equal(w.linear.comments.length, 1);
+  assert.equal(w.linear.comments.length, 2);
   w.linear.issues = [issue("MOD-26")];
   await watcher.step(); // the older process has its own memory; the link is gone for it as well
   assert.deepEqual(w.linear.moves, ["MOD-26 In Progress"]);
@@ -205,4 +208,32 @@ test("the polling interval comes from the flag, the variable or the settings", (
   assert.equal(pollSeconds(undefined, "30", 60), 30);
   assert.equal(pollSeconds("10", "30", 60), 10);
   for (const bad of ["0", "4", "1.5", "fast", ""]) assert.throws(() => pollSeconds(bad, "30", 60), /5 or more/);
+});
+
+test("only the customer can answer: an issue of their own, given to the person of the area; closing it continues the work", async () => {
+  const ask: Plan = { ...plan(["a"]), questions: [{ text: "Which discount?", blocking: true, to: "customer", area: "it", title: "Discount" }] };
+  const w = await watching([issue("MOD-3")], ["MOD-3", ask, plan(["a"])]);
+  const watcher = w.open();
+  await watcher.step();
+  const [q] = w.linear.asked;
+  assert.deepEqual({ ...q, id: 0, link: 0 }, { id: 0, link: 0, team: "MOD", title: "Discount", description: "Which discount?", label: "Customer", owner: "artem", blocks: "MOD-3" });
+  assert.match(w.linear.comments[0]!.body, /^Forge needs answers[\s\S]*separate issues/, "nobody is tagged twice");
+  w.say("just talking");
+  assert.equal(await watcher.step(), false, "the issue is still open");
+  w.linear.answers = new Map([[q!.id, "Answer: 5 percent"]]);
+  await w.open().step();
+  assert.match(w.tasks.at(-1)!, /^planner[\s\S]*Answer: 5 percent/);
+  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress"]);
+});
+
+test("a blocker that needs the customer becomes a question, unless it is one or other work comes first", async () => {
+  const by = (id: string, labels: string[] = []) => ({ id, title: "T", description: "", labels, comments: [] });
+  const link = (feature: string, blocker: string, kind: string) => ({ feature, blocker, kind, reason: "r", area: null, title: `Ask ${blocker}`, text: "Text" });
+  const w = await watching(
+    [issue("MOD-1", { blockedBy: [by("MOD-10")] }), issue("MOD-2", { blockedBy: [by("MOD-11", ["Customer"])] }), issue("MOD-3", { blockedBy: [by("MOD-10"), by("MOD-1")] })],
+    [{ feature: null, reason: "r", links: [link("MOD-1", "MOD-10", "customer"), link("MOD-2", "MOD-11", "customer"), link("MOD-3", "MOD-10", "customer"), link("MOD-3", "MOD-1", "work")] }],
+  );
+  assert.equal(await w.open().step(), false);
+  assert.deepEqual(w.linear.asked.map((q) => [q.blocks, q.title, q.owner]), [["MOD-1", "Ask MOD-10", "ivan"]]);
+  assert.equal(w.linear.comments.length, 0);
 });

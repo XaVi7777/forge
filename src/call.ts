@@ -13,6 +13,8 @@ export interface CallerDeps {
   dataDir: string;
   runId: string;
   log?: (message: string) => void;
+  /** Waits until the earliest account is back from its limit; without it such a call fails with `NoAccount`. */
+  sleepUntil?: (at: Date) => Promise<void>;
 }
 
 /** No account can serve a call now: all are at their limits, or a human must replace the tokens. */
@@ -29,6 +31,11 @@ export function agentCaller(deps: CallerDeps) {
   ): Promise<AgentResult> {
     for (;;) {
       const next = pool.acquire();
+      if (next.status === "paused" && deps.sleepUntil) {
+        deps.log?.(`all accounts are paused: waiting until ${next.until.toISOString()}`);
+        await deps.sleepUntil(next.until);
+        continue;
+      }
       if (next.status === "paused") throw new NoAccount(`Every account is at its limit until ${next.until.toISOString()}; run the command again then`);
       if (next.status === "rejected") throw new NoAccount("The token of every account is rejected");
       const started = new Date();
