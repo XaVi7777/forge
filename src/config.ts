@@ -2,12 +2,14 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { parse } from "yaml";
+import type { KnowledgeSource } from "./knowledge.ts";
 
 export type ModelTier = "strong" | "standard" | "cheap";
 
 export interface Settings {
   limits: { attempts: number; crashes: number; ticket_minutes: number; parallel: number };
   accounts: { limit_pause_minutes: number };
+  knowledge: { check_minutes: number };
   lease: { heartbeat_seconds: number; reclaim_grace_seconds: number; poll_seconds: number };
   models: Record<ModelTier, string>;
   sandbox: { image: string; memory: string; cpus: number; network: { proxy_image: string; allow: string[] } };
@@ -33,6 +35,7 @@ export interface RepoProfile {
 /** The project profile: `product.yaml` in the product service repository. */
 export interface Profile {
   repos: RepoProfile[];
+  knowledge?: KnowledgeSource[];
   budgets?: { ticket_minutes?: number };
 }
 

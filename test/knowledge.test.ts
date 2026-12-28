@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { openKeys } from "../src/env.ts";
+import { openKnowledge, type KnowledgeOptions, type KnowledgeSource } from "../src/knowledge.ts";
+import { linearClient, type LinearDocument, type LinearQuery } from "../src/linear.ts";
+import { answer, fakeAdapter, fixture } from "./helpers.ts";
+
+const ACCEPTED = "**Status:** accepted";
+const adr = (n: number, text: string): LinearDocument => ({
+  id: `0000000${n}-aaaa`, title: `ADR-000${n}: Decision/${n}`, content: text, updatedAt: "2026-12-23T00:00:00.000Z",
+});
+const ADRS: KnowledgeSource = { id: "adr", roles: ["executor", "verifier"], linear: { project: "p", title_prefix: "ADR-" }, starts_with: ACCEPTED };
+
+/** A Linear the test edits: `docs` is what every query answers with; an Error makes Linear unreachable. */
+async function base(sources: KnowledgeSource[], docs: LinearDocument[]) {
+  const root = await mkdtemp(join(tmpdir(), "forge-knowledge-"));
+  const linear = { docs: docs as LinearDocument[] | Error, queries: [] as LinearQuery[] };
+  const client = {
+    async documents(q: LinearQuery) {
+      linear.queries.push(q);
+      if (linear.docs instanceof Error) throw linear.docs;
+      return linear.docs;
+    },
+  };
+  const log: string[] = [];
+  const open = (extra: Partial<KnowledgeOptions> = {}) =>
+    openKnowledge({ sources, dir: join(root, "knowledge"), serviceDir: root, linear: () => client, log: (m) => log.push(m), ...extra });
+  return { root, linear, log, open };
+}
+
+test("each role gets the documents of its sources and an index; a decision that is not accepted reaches nobody", async () => {
+  const b = await base(
+    [ADRS, { id: "contracts", roles: ["planner", "executor"], files: "contracts/**" }],
+    [adr(1, `${ACCEPTED} 2026\n\nUse Postgres.`), adr(2, "**Status:** proposed\n\nUse Mongo.")],
+  );
+  await mkdir(join(b.root, "contracts", "v1"), { recursive: true });
+  await writeFile(join(b.root, "contracts", "v1", "api.yaml"), "openapi: 3.1.0\n");
+  const k = await b.open();
+
+  assert.deepEqual(b.linear.queries, [ADRS.linear]);
+  const index = await readFile(join(k.dirFor("executor")!, "index.md"), "utf8");
+  const paths = [...index.matchAll(/`(.+?)`/g)].map((m) => m[1]!);
+  assert.deepEqual(paths, ["adr/ADR-0001-Decision-1-00000001.md", "contracts/contracts/v1/api.yaml"]);
+  assert.match(await readFile(join(k.dirFor("executor")!, paths[0]!), "utf8"), /Use Postgres/);
+  assert.equal(await readFile(join(k.dirFor("executor")!, paths[1]!), "utf8"), "openapi: 3.1.0\n");
+
+  assert.doesNotMatch(await readFile(join(k.dirFor("verifier")!, "index.md"), "utf8"), /contracts/);
+  assert.doesNotMatch(await readFile(join(k.dirFor("planner")!, "index.md"), "utf8"), /ADR/);
+  assert.equal(k.dirFor("qa"), undefined);
+  assert.doesNotMatch(index, /ADR-0002/);
+  assert.match(b.log.join("\n"), /ADR-0002/, "the log names what was left out");
+});
+
+test("agents keep the snapshot until a human accepts the new version, or keeps the old one", async () => {
+  const b = await base([ADRS], [adr(1, `${ACCEPTED}\nold`), adr(2, `${ACCEPTED}\nstays`)]);
+  assert.deepEqual(await (await b.open()).changes(), []);
+
+  b.linear.docs = [{ ...adr(1, `${ACCEPTED}\nold`), updatedAt: "2027-01-01T00:00:00.000Z" }, adr(2, `${ACCEPTED}\nstays`)];
+  assert.deepEqual(await (await b.open()).changes(), [], "a new date with the same text is not a change");
+
+  b.linear.docs = [adr(1, `${ACCEPTED}\nnew`), adr(2, "**Status:** superseded"), adr(3, `${ACCEPTED}\nmore`)];
+  const reopened = await b.open();
+  assert.deepEqual(await reopened.changes(), ["changed: ADR-0001: Decision/1", "added: ADR-0003: Decision/3", "gone: ADR-0002: Decision/2"]);
+  assert.match(reopened.documents()[0]!.text, /old/);
+
+  const kept = await b.open({ decision: "keep" });
+  assert.deepEqual(await kept.changes(), []);
+  assert.match(kept.documents()[0]!.text, /old/);
+  assert.deepEqual(await (await b.open()).changes(), [], "the answer survives a restart");
+  b.linear.docs = [adr(1, `${ACCEPTED}\nnewer still`)];
+  assert.equal((await (await b.open()).changes()).length, 2, "but covers only the change it was given for");
+
+  const accepted = await b.open({ decision: "accept" });
+  assert.deepEqual(await accepted.changes(), []);
+  assert.deepEqual(accepted.documents().map((d) => d.text), [`${ACCEPTED}\nnewer still`]);
+});
+
+test("a source that cannot be read or gives nothing stops the first run; later the snapshot serves", async () => {
+  const b = await base([ADRS], [adr(1, "**Status:** proposed")]);
+  await assert.rejects(b.open(), /No documents for the knowledge source adr/);
+  b.linear.docs = new Error("Linear is unreachable");
+  await assert.rejects(b.open(), /unreachable/);
+  b.linear.docs = [adr(1, ACCEPTED)];
+  await b.open();
+  b.linear.docs = new Error("Linear is unreachable");
+  const later = await b.open();
+  assert.equal(later.documents().length, 1);
+  await assert.rejects(later.changes(), /unreachable/);
+});
+
+test("a mistake in the profile is explained", async () => {
+  const open = async (s: object) => (await base([{ id: "x", roles: ["executor"], ...s } as KnowledgeSource], [])).open();
+  await assert.rejects(open({}), /source x: needs either linear or files/);
+  await assert.rejects(open({ linear: { title_prefix: "ADR-" } }), /exactly one of document, project, issue/);
+  await assert.rejects(open({ files: "../other/**" }), /inside the service repository/);
+  await assert.rejects(open({ files: "a", roles: [] }), /roles/);
+});
+
+test("Linear is asked page by page with the key, and errors do not show it", async () => {
+  const seen: { auth?: string; variables: any }[] = [];
+  let answerWith: { status: number; body: unknown } | undefined;
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const { variables } = JSON.parse(text);
+    seen.push({ auth: req.headers.authorization, variables });
+    const page = variables.after ? { nodes: [adr(2, "b")], pageInfo: { hasNextPage: false, endCursor: null } } : { nodes: [adr(1, "a")], pageInfo: { hasNextPage: true, endCursor: "c1" } };
+    res.writeHead(answerWith?.status ?? 200, { "content-type": "application/json" });
+    res.end(JSON.stringify(answerWith?.body ?? { data: { documents: page } }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const client = linearClient("lin_api_secret", url);
+  try {
+    const docs = await client.documents({ project: "p", title_prefix: "ADR-" });
+    assert.deepEqual(docs.map((d) => d.content), ["a", "b"]);
+    assert.deepEqual(seen.map((s) => [s.auth, s.variables.after]), [["lin_api_secret", null], ["lin_api_secret", "c1"]]);
+    assert.deepEqual(seen[0]!.variables.filter, { project: { id: { eq: "p" } }, title: { startsWith: "ADR-" } });
+
+    const failure = async () => client.documents({ document: "d" }).then(() => assert.fail(), (e: Error) => e.message);
+    answerWith = { status: 401, body: {} };
+    assert.match(await failure(), /refused the key: check LINEAR_API_KEY/);
+    answerWith = { status: 400, body: { errors: [{ message: "Entity not found" }] } };
+    assert.match(await failure(), /\(400\): Entity not found/);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+  await assert.rejects(client.documents({ document: "d" }), (e: Error) => /unreachable/.test(e.message) && !/secret/.test(e.message));
+});
+
+test("a key comes from the environment or from .env of the data folder, and a missing one is explained", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "forge-env-"));
+  assert.throws(() => openKeys(dir, {})("LINEAR_API_KEY"), /LINEAR_API_KEY is not set: add a line .*\.env/);
+  await writeFile(join(dir, ".env"), "# mine\nLINEAR_API_KEY=from-file\nEMPTY=\n", { mode: 0o600 });
+  assert.equal(openKeys(dir, {})("LINEAR_API_KEY"), "from-file");
+  assert.equal(openKeys(dir, { LINEAR_API_KEY: "from-env" })("LINEAR_API_KEY"), "from-env");
+  assert.throws(() => openKeys(dir, {})("EMPTY"), /EMPTY is not set/);
+  if (process.platform === "win32") return; // no permission bits there
+  await chmod(join(dir, ".env"), 0o644);
+  assert.throws(() => openKeys(dir, {}), /Key file .* must have permissions 600/);
+});
+
+test("a run gives agents the documents of their role and records the versions it worked from", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  const b = await base([{ ...ADRS, roles: ["executor"] }], [adr(1, `${ACCEPTED}\ntext`)]);
+  const knowledge = await b.open();
+  const agent = fakeAdapter(async (req) => {
+    assert.match(await readFile(join(req.knowledge!, "index.md"), "utf8"), /ADR-0001/);
+    await answer(req, "ok\n");
+  });
+  const orch = await fx.orchestrator(agent, {}, {}, { knowledge });
+
+  assert.deepEqual(await orch.run(), { closed: 1, blocked: 0, stopped: "idle" });
+
+  assert.match(agent.requests[0]!.task, /\/knowledge\/index\.md/);
+  assert.equal(agent.reviews[0]!.knowledge, undefined);
+  assert.doesNotMatch(agent.reviews[0]!.task, /\/knowledge/, "a role without documents is not told about them");
+  const [row, ...more] = fx.journal.knowledgeDocuments("test-run");
+  assert.deepEqual([row!.title, row!.updated_at, row!.sha256.length, more.length], ["ADR-0001: Decision/1", "2026-12-23T00:00:00.000Z", 64, 0]);
+});
+
+test("documents that change during a run stop it before the next agent call or merge; after the answer it goes on", async () => {
+  const fx = await fixture([{ key: "a", title: "First" }, { key: "b", title: "Second", blockedBy: ["a"] }]);
+  const b = await base([ADRS], [adr(1, `${ACCEPTED}\nold`)]);
+  const agent = fakeAdapter(async (req, call) => {
+    if (call === 1) {
+      b.linear.docs = [adr(1, `${ACCEPTED}\nnew`)];
+      const before = b.linear.queries.length;
+      for (let i = 0; i < 500 && b.linear.queries.length === before; i++) await sleep(20);
+      assert.ok(b.linear.queries.length > before, "the run looked at the sources while the agent worked");
+      await sleep(100); // and has seen the answer
+    }
+    await answer(req, `ok ${call}\n`);
+  });
+  const often = { check_minutes: 0.001 };
+
+  assert.deepEqual(await (await fx.orchestrator(agent, {}, {}, { knowledge: await b.open() }, often)).run(), { closed: 0, blocked: 0, stopped: "knowledge_changed" });
+  assert.equal(agent.reviews.length, 0);
+  assert.equal((await fx.tracker.get(fx.ids.a!)).status, "in_review", "the finished work is kept");
+
+  assert.equal((await (await fx.orchestrator(agent, {}, {}, { knowledge: await b.open() })).run()).stopped, "knowledge_changed", "without an answer nothing starts");
+  assert.equal(agent.requests.length, 1);
+
+  assert.deepEqual(await (await fx.orchestrator(agent, {}, {}, { knowledge: await b.open({ decision: "accept" }) })).run(), { closed: 2, blocked: 0, stopped: "idle" });
+});
+
+test("a run goes on with the saved documents while Linear is unreachable", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  const b = await base([ADRS], [adr(1, ACCEPTED)]);
+  const knowledge = await b.open();
+  b.linear.docs = new Error("Linear is unreachable");
+  const orch = await fx.orchestrator(fakeAdapter((req) => answer(req, "ok\n")), {}, {}, { knowledge });
+  assert.deepEqual(await orch.run(), { closed: 1, blocked: 0, stopped: "idle" });
+});

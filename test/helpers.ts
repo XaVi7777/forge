@@ -97,7 +97,8 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
     adapter: ProviderAdapter,
     limits: Partial<Settings["limits"]> = {},
     lease: Partial<Settings["lease"]> = {},
-    waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil">> = {},
+    waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil" | "knowledge">> = {},
+    check: Partial<Settings["knowledge"]> = {},
   ) {
     const settings = await loadSettings();
     return createOrchestrator({
@@ -111,7 +112,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, epicBranch),
       profile: await loadProfile(service),
-      settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease } },
+      settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,

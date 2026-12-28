@@ -109,6 +109,22 @@ test("a role without a writing tool gets the worktree read-only", async () => {
   assert.equal(await readFile(join(workdir, "code.txt"), "utf8"), "the diff");
 });
 
+test("the product documents of a role are mounted read-only outside the worktree", async () => {
+  const workdir = await tempDir();
+  const knowledge = await tempDir();
+  await writeFile(join(knowledge, "index.md"), "the index");
+  const sandbox = await dockerSandbox(LIMITS);
+  const probe = await sandbox.run(workdir, ["sh", "-c", "cat /knowledge/index.md && echo changed > /knowledge/index.md"], { knowledge });
+  assert.match(probe.stdout, /the index/);
+  assert.notEqual(probe.code, 0);
+  assert.equal(await readFile(join(knowledge, "index.md"), "utf8"), "the index");
+  assert.equal((await sandbox.run(workdir, ["ls", "/work"])).stdout, "");
+  assert.notEqual((await sandbox.run(workdir, ["ls", "/knowledge"])).code, 0, "only a command that is given them sees them");
+
+  const result = await claudeAdapter({ sandbox }).run({ ...(await request(workdir, "do the ticket")), knowledge });
+  assert.match(result.summary, /--add-dir \/knowledge /);
+});
+
 test("a timed out agent is reported as failed and its container is removed", async () => {
   const workdir = await tempDir();
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });

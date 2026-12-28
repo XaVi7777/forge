@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readToken } from "../accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../adapter.ts";
-import type { Sandbox } from "../sandbox.ts";
+import { KNOWLEDGE_DIR, type Sandbox } from "../sandbox.ts";
 
 /** Neutral role tools -> Claude Code tools. */
 const TOOLS: Record<string, string[]> = {
@@ -53,13 +53,13 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const r = await opts.sandbox.run(
         req.workdir,
         // The stream carries the same result record as `--output-format json`, plus the limit events.
-        ["claude", "-p", req.task, "--output-format", "stream-json", "--verbose", "--model", req.model,
+        ["claude", "-p", req.task, ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, readOnly: req.role.tools.every((t) => t === "read") },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });

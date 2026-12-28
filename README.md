@@ -21,6 +21,7 @@ A human takes part at two points: approving the plan before the run and acceptin
 - [Where the results are](#where-the-results-are)
 - [Stopping, restarting and limits](#stopping-restarting-and-limits)
 - [Configuration](#configuration)
+- [Product documents](#product-documents)
 - [The sandbox](#the-sandbox)
 - [Known limitations](#known-limitations)
 - [Troubleshooting](#troubleshooting)
@@ -84,7 +85,8 @@ flowchart LR
 | Restart recovery | **Works.** A killed run continues from the ticket statuses |
 | Account pool and limits | **Works** with a scripted agent; a really exhausted subscription has not been observed yet |
 | Sandbox with a closed network | **Works** |
-| Linear, pull requests, push to a remote | Not built |
+| Product documents (ADR, PRD, contracts) for agents | **Works** with a scripted agent: read from Linear or the service repository. Not tried with a real agent yet |
+| Posting to Linear, pull requests, push to a remote | Not built |
 
 What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a toy Node.js library (three independent tickets and one depending on two of them) was closed in 2 minutes 12 seconds, every ticket on the first attempt, with Claude Sonnet as the executor and Claude Opus as the verifier, all in containers with the closed network. Returns, verifier rejections, merge conflicts and limit pauses are covered only by automated tests with a scripted agent.
 
@@ -99,6 +101,7 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Tracker | Tickets and dependencies in beads. Only the orchestrator writes to it | `src/tracker.ts` |
 | Workspace | Git: a clone per repository, a worktree and branch per ticket, the merge queue | `src/workspace.ts` |
 | Gates | The ticket gate (project check commands) and the verifier's verdict | `src/gate.ts`, `src/verifier.ts` |
+| Knowledge base | The product documents of each role: reads them, keeps a snapshot, notices changes | `src/knowledge.ts`, `src/linear.ts` |
 | Journal | Every agent call and gate result in SQLite | `src/journal.ts` |
 | Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
@@ -275,6 +278,7 @@ npm run forge -- run --service ~/toy/service --data ~/forge-data --epic toy-hxn
 | `--service` | The product service repository: beads and `product.yaml` |
 | `--data` | The data folder. One product per data folder; one orchestrator per data folder at a time |
 | `--epic` | The beads id of the epic to work on |
+| `--knowledge` | `accept` or `keep`: the answer when the product documents have changed. See [Product documents](#product-documents) |
 
 The log shows every ticket step, and the last line is the result:
 
@@ -348,6 +352,8 @@ Everything a run produces is in the data folder:
   accounts/
     claude.token        one file per account, permissions 600
     state.json          which accounts are paused or rejected (no tokens inside)
+  .env                  keys of external services, permissions 600; needed only for Linear
+  knowledge/<epic id>/  the product documents this epic works from
   repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
   worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
   logs/                 the raw output of every agent call
@@ -410,6 +416,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `lease.reclaim_grace_seconds` | 60 | How long a lease must be expired before its ticket returns to the queue |
 | `lease.poll_seconds` | 30 | How often a run waiting for such a lease looks again |
 | `accounts.limit_pause_minutes` | 60 | Rest of an account after a limit with no known reset time |
+| `knowledge.check_minutes` | 10 | How often a run looks whether the product documents have changed |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
 | `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
@@ -424,12 +431,50 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 **More accounts.** Put more `<id>.token` files into `accounts/`. They are used in turn.
 
+## Product documents
+
+Agents can work from the product's own documents: architecture decisions, the PRD, contracts. They are optional. Name them in `product.yaml`:
+
+```yaml
+knowledge:
+  - id: adr
+    linear: { project: <project id>, title_prefix: "ADR-" }   # or issue: <issue id>
+    starts_with: "**Status:** accepted"                   # optional: skip documents that begin differently
+    roles: [executor, verifier]
+  - id: prd
+    linear: { document: <document id> }
+    roles: [executor, verifier]
+  - id: contracts
+    files: "contracts/**"                                 # in the service repository
+    roles: [executor, verifier]
+```
+
+- `roles` says who gets the documents. Only `executor` and `verifier` exist today.
+- Agents see the documents as read-only files outside the working copy, with an index. They cannot change them or commit them.
+- A verifier that gets documents rejects a diff that contradicts them.
+- If a source cannot be read or gives no document, the first run of the epic does not start.
+
+**The Linear key.** It is needed only for sources in Linear.
+
+1. Copy `.env.example` to `.env` in your data folder, for example `~/forge-data/.env`, and `chmod 600` it (not needed on Windows).
+2. In Linear open Settings > Account > Security & Access > Personal API keys and create a key with the permission `Read`, limited to the product's team.
+3. Put it into the line `LINEAR_API_KEY=`.
+
+A `LINEAR_API_KEY` set in the environment wins over the file. The key never reaches a container.
+
+**When a document changes.** The first run of an epic saves a copy of the documents, and agents work from that copy. Forge compares it with the sources at the start and every `knowledge.check_minutes`. On a change, agents at work finish, nothing new starts, and the run ends with `Stopped (knowledge_changed)` and a list of what changed. Then run the same command again with one of:
+
+- `--knowledge accept` — go on with the new versions. Closed tickets are not redone.
+- `--knowledge keep` — finish this epic on the old versions. A later change is asked about again.
+
+If Linear is unreachable during a run, the run goes on with the saved copy.
+
 ## The sandbox
 
 Agents get a shell, so what they can reach is limited by the environment, not by instructions:
 
 - Every agent call and every check command runs in its own throwaway container, as the host user, with no extra privileges.
-- The container sees only the ticket's working copy. Not the rest of the machine, not the data folder, not other tickets, not the Docker socket.
+- The container sees only the ticket's working copy and, read-only, the product documents of the agent's role. Not the rest of the machine, not the data folder, not other tickets, not the Docker socket.
 - The verifier's working copy is read-only.
 - The network is closed. Containers sit on a Docker network with no route out; the only exit is a proxy that serves the hosts from the allowlist and refuses everything else, including direct IP connections and DNS.
 - The only credential an agent gets is the subscription token of its account. An API key in your environment never reaches it.
@@ -439,7 +484,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 
 ## Known limitations
 
-- No planning: tickets are written by hand. No Linear, no pull requests, no push to a remote: the result is a local branch in Forge's clone.
+- No planning: tickets are written by hand. Nothing is posted to Linear, no pull requests, no push to a remote: the result is a local branch in Forge's clone.
 - Checks are the project's own commands plus the verifier. No e2e scenarios, browser QA, mutation tests, coverage thresholds or secret scanner yet.
 - Tickets that edit the same files are not kept apart: they collide in the merge queue and one is returned, which costs an attempt.
 - Several repositories of one product have not been tried.
@@ -458,6 +503,9 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 | `No accounts: put a token file <id>.token …` | Create `<data dir>/accounts/<id>.token` as in the quick start |
 | `Token file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace its token file` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
+| `LINEAR_API_KEY is not set …`, `Linear refused the key` | Put a valid key into `.env` of the data folder. See [Product documents](#product-documents) |
+| `No documents for the knowledge source …` | The ids or the title prefix in `product.yaml` match nothing, no document begins with `starts_with`, or the key has no access to the team |
+| `Stopped (knowledge_changed)` | The product documents changed. Run again with `--knowledge accept` or `--knowledge keep` |
 | `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |
 | `waiting for the lease of … to run out` | The previous process died while this ticket was in progress. It returns to the queue in a few minutes; nothing to do |
 | `Ticket …: cannot tell its repository` | The profile has several repositories and the ticket has no `repo:<id>` label |
@@ -502,8 +550,8 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 0 | Manual checks: beads, subscription limits, headless login, provider terms | A go, or a change of design | Done |
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
-| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Next |
-| 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | |
+| 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Built; not tried with a real agent |
+| 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | Next |
 | 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
 | 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |
 | 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B | |

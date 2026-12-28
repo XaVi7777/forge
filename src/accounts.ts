@@ -41,11 +41,14 @@ export interface AccountPoolOptions {
   now?: () => Date;
 }
 
-function checkTokenFile(path: string): void {
+/** Refuses a file with a secret that other users can read (NFR-6). */
+export function checkPrivate(path: string, what: string): void {
   // Windows has no permission bits; there the file is protected by the access list of the user's folder.
   if (process.platform === "win32") return;
-  if (statSync(path).mode & 0o077) throw new Error(`Token file ${path} must have permissions 600`);
+  if (statSync(path).mode & 0o077) throw new Error(`${what} ${path} must have permissions 600`);
 }
+
+const checkTokenFile = (path: string) => checkPrivate(path, "Token file");
 
 /** The account's token, for the adapter only. Refuses a file others can read (NFR-6). */
 export function readToken(account: AccountHandle): string {

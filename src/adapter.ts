@@ -20,6 +20,8 @@ export interface AgentRequest {
   /** The account that serves the call, from the pool (`src/accounts.ts`). */
   account: AccountHandle;
   timeoutMs: number;
+  /** The folder with the product documents of the role; the agent sees it read-only at `KNOWLEDGE_DIR` of the sandbox. */
+  knowledge?: string;
   /** Where the adapter saves the raw agent output. */
   logPath: string;
 }
