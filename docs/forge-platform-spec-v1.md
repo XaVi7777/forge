@@ -6,7 +6,7 @@ Forge is the working name of the platform. How it is built inside (branches, rol
 
 ## 1. Purpose and V1 scope
 
-Forge takes a product's PRD, requirements specification and design mockups as input and develops the product from scratch in one or several repositories. It audits the input, splits an epic into 100-150 tickets, runs autonomously for 3-4 days and delivers verified code as a pull request. A human takes part at two points: approving the plan before the start and accepting the result.
+Forge takes a product's PRD, requirements specification and design mockups as input and develops the product from scratch in one or several repositories. It audits the input, splits an epic into 100-150 tickets, runs autonomously for 3-4 days and delivers verified code as a pull request. A human takes part at two points: answering the blocking questions of the plan, if there are any, and accepting the result.
 
 **Goal.** Minimum human involvement with verifiable quality of the result. The platform is universal across stacks, languages and product types: everything stack-specific lives in the project profile and rule sets, and the core knows nothing about the stack.
 
@@ -41,7 +41,7 @@ Forge takes a product's PRD, requirements specification and design mockups as in
 |---|---|
 | Platform | A versioned package: core, agent roles, rules, pitfalls, reference tasks, adapters. Lives in its own repository. |
 | Orchestrator | An external program that drives a run: ticket queue, scheduler, restarts, budgets, merging. Independent of the AI provider. |
-| Run | One launch of the orchestrator for one feature or epic, from the approved plan to delivery. Target duration up to 3-4 days. |
+| Run | One launch of the orchestrator for one feature or epic, from the accepted plan to delivery. Target duration up to 3-4 days. |
 | Ticket | The smallest unit of agent work in beads, with dependencies and acceptance criteria. |
 | Epic | The set of tickets of one feature in beads, 100-150 tickets in the target scenario. Linked to a feature in Linear. |
 | Role | A description of an agent as data: task, inputs, outputs, tools, required model tier (strong, standard, cheap). |
@@ -62,16 +62,16 @@ Forge takes a product's PRD, requirements specification and design mockups as in
 
 ## 3. Run inputs and outputs
 
-A run does not start until the input has passed a deep audit: completeness against the table below and consistency of the specification and the PRD with each other. The system puts questions about the gaps to people before the plan is approved, not in the middle of the run.
+A run does not start until the input has passed a deep audit: completeness against the table below and consistency of the specification and the PRD with each other. The system puts questions about the gaps to people before the work starts, not in the middle of the run.
 
 | Input | Required | Why it is needed |
 |---|---|---|
 | PRD | required | Goals, users, scenarios, MVP and what is out of scope |
 | Requirements specification | required | Functional requirements, data model, roles and permissions, integrations |
 | Acceptance criteria in verifiable form | required | Scenarios in Gherkin format (Given, When, Then) from which e2e tests are built. Without them the verifier checks plausibility, not readiness |
-| Technical constraints | required | Stack, architectural rules, module structure, forbidden solutions. If not given, the system proposes them and a human approves them with the plan |
+| Technical constraints | required | Stack, architectural rules, module structure, forbidden solutions. If not given, the system proposes them and asks a human as a blocking question of the plan |
 | Mockups | required for products with a UI | Figma access or an export with design tokens, the UI kit, screen states: empty, loading, error |
-| Data contracts | desirable | API schema, models, test data. If absent, the system designs them and submits them for approval |
+| Data contracts | desirable | API schema, models, test data. If absent, the system designs them and shows them with the plan |
 | Environment and access | required | Keys, test accounts, external services. Passed as secrets, not through the repository |
 | Autonomy boundaries and budget | required, defaults exist | What the agent decides alone, what it escalates, the time and token limit for the run |
 | Priorities | desirable | What to sacrifice if not everything fits |
@@ -93,7 +93,7 @@ The outer loop and all state belong to the orchestrator, and the AI provider is 
 ```mermaid
 flowchart TB
   Linear["Linear<br/>features, statuses, questions with tags"]
-  Human["Human<br/>approves plan, accepts result"]
+  Human["Human<br/>answers questions, accepts result"]
   Orch["Orchestrator<br/>scheduler: hardware, limits, graph<br/>merge queue, escalations, reports"]
   Pool["Account pool<br/>tokens, limits, windows"]
   Adapter["Provider adapter<br/>V1: Claude"]
@@ -139,8 +139,8 @@ Everything runs in containers under Docker Compose, so the same configuration wo
 
 A run passes ten gates. A human is needed at gates 2, 9 and 10, and otherwise only if an escalation condition fires. What each gate checks and what happens on failure is described in the technical design.
 
-1. **Input audit.** The Linear feature gets the status "ready for development". The researcher performs a deep audit of the PRD, specification and mockups: completeness, contradictions, consistency of the specification with the PRD. Questions go to Linear tagging the responsible person.
-2. **Plan.** The architect-planner prepares the stack (if not given), the architecture, the data model with invariants, API contracts, Gherkin scenarios and the epic graph of 100-150 tickets. The plan reviewer checks the result, and a human approves it with one action.
+1. **Input audit.** Forge chooses a Linear feature that can be started (FR-7). The researcher performs a deep audit of the PRD, specification and mockups: completeness, contradictions, consistency of the specification with the PRD. Questions go to Linear tagging the responsible person.
+2. **Plan.** The architect-planner prepares the stack (if not given), the architecture, the data model with invariants, API contracts, Gherkin scenarios and the epic graph of 100-150 tickets. The plan reviewer checks the result. A plan without blocking questions starts at once and is published in the feature; one with such questions waits for the answers of a human.
 3. **Scaffold.** A skeleton from the stack template is created in the empty repositories. Every profile command is actually executed and passes.
 4. **E2e before code.** Before the tickets of each feature, QA writes e2e tests from its scenarios. The tests must fail before the implementation.
 5. **Ticket.** An executor with the right specialization does the ticket in its own branch. Automated checks include mutation tests.
@@ -167,7 +167,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 
 - **FR-5.** Agent tickets are kept in beads. There is one tracker for the whole product: a single beads database (Dolt) in the product service repository. Its state is pushed to the repository's remote as `refs/dolt/data`, not into the code branches, and does not trigger CI.
 - **FR-6.** Linear holds features and milestones, the human level. The beads epic records the Linear feature identifier; this is the only junction point.
-- **FR-7.** Downwards: a Linear feature with the status "ready for development" starts the intake stage. Upwards only the feature level goes to Linear: a summary with the percentage of closed tickets, feature status change, links, questions to people and other posts of agents (FR-73). Tickets are not duplicated in Linear.
+- **FR-7.** Downwards: Forge watches the product's Linear team and itself chooses the next feature among the issues nobody has started. The product manager role decides which are development work that can be done now; an issue blocked by an unfinished one, or assigned to somebody other than the owner of the key, is never taken. No label or status has to be set by a human. Upwards only the feature level goes to Linear: a summary with the percentage of closed tickets, feature status change, links, questions to people and other posts of agents (FR-73). Tickets are not duplicated in Linear.
 - **FR-8.** On a disagreement about scope and priorities Linear wins; on execution progress beads wins. A change to the feature description or to a knowledge base document (FR-72) during a run is not applied silently: the orchestrator pauses the run for the affected tickets and raises a question to a human.
 - **FR-9.** Only the orchestrator writes to beads, and it writes to one database; agents have no access to the tracker. A ticket is claimed atomically in that database, so one ticket cannot end up with two agents.
 
@@ -247,10 +247,10 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 ### 6.13 Roles and quality
 
 - **FR-53.** The system has eight roles: researcher, architect-planner, plan reviewer, QA, executor, verifier, analysis agent, product manager. The executor has specializations by ticket area (frontend, backend, database, infrastructure); their list is defined as data in the stack layer.
-- **FR-54.** Acceptance criteria are stored as Gherkin scenarios in the service repository, and each scenario has an identifier. Scenarios are approved by a human; the executor does not edit them. Running them through Cucumber remains a project profile option.
+- **FR-54.** Acceptance criteria are stored as Gherkin scenarios in the service repository, and each scenario has an identifier. Scenarios are part of the plan, which a human can object to in the feature; the executor does not edit them. Running them through Cucumber remains a project profile option.
 - **FR-55.** E2e tests are written by QA before implementation, one feature at a time before its tickets. There is a test for each scenario, and it fails before the implementation.
 - **FR-56.** Mutation tests are part of the gates. On a ticket, mutations run on changed lines with a threshold of 70% killed mutants (proposed). A full mutation run happens before the epic is delivered.
-- **FR-57.** Database invariants are part of the data model approved by a human. Whatever is possible is enforced by constraints in the database itself; the rest is checked by queries after each e2e scenario and in regression. Migrations are checked by applying them to an empty database and to a previous-version database with data, and by rollback. Only the "database" specialization changes the schema, strictly in a queue.
+- **FR-57.** Database invariants are part of the data model in the plan. Whatever is possible is enforced by constraints in the database itself; the rest is checked by queries after each e2e scenario and in regression. Migrations are checked by applying them to an empty database and to a previous-version database with data, and by rollback. Only the "database" specialization changes the schema, strictly in a queue.
 - **FR-58.** QA checks the product in a real browser and records all network requests. It checks: no unexpected 4xx and 5xx responses, bodies match the contract, no duplicate requests for one action, permissions are checked on the backend, no secrets in requests, no errors in the console. The way of checking (browser, simulator, HTTP client) is set by the project profile.
 - **FR-59.** Autonomy boundaries are given as three lists: what the agent decides alone, what it does and flags in the report, what it stops on and asks a human. Defaults live in the platform layer; a project can change them.
 
@@ -261,7 +261,7 @@ Numbers marked "(proposed)" are proposals and are not agreed with Ivan; they liv
 - **FR-62.** Questions, blocks and status changes are published at once; everything else agents report goes into the daily summary. Blocked tickets wait, the rest continue.
 - **FR-63.** A human can pause the run with one command without losing state.
 - **FR-72.** The project profile names the documents of the knowledge base, in Linear or in the service repository, and the roles that receive each of them. Agents get them read-only. A document whose decision is not accepted yet is not given to agents. The version of every document used is recorded for the run.
-- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Approving the plan and accepting the result stay with a human: no agent post can do either.
+- **FR-73.** Agents themselves comment in the Linear feature, ask questions there and move its status, without a human confirming each post. Only the product manager role moves the status; any role can ask a question or report a block. An agent returns the post in its result and the orchestrator publishes it; agents have no access to Linear. Answering a blocking question and accepting the result stay with a human: no agent can do either.
 
 ### 6.15 Costs and efficiency
 
@@ -340,11 +340,11 @@ V1 is ready when the component acceptance tests (9.1) pass and the three stages 
 - [ ] Of several simultaneous claims of one ticket in the orchestrator exactly one succeeds. An agent container has no access to beads.
 - [ ] Pushing beads state to the remote of the service repository does not trigger CI.
 - [ ] An epic touching two repositories is delivered as a set of linked pull requests with a list of commits verified together. A breaking API contract change is caught by the check.
-- [ ] A Linear feature with the status "ready for development" starts a run. The system moves the feature across statuses and publishes a summary, not tickets.
+- [ ] A Linear feature that can be started is chosen and run without a human; a question, a blocked issue and an issue of another person are not. The system moves the feature across statuses and publishes a summary, not tickets.
 - [ ] An agent's question appears in the Linear feature tagging the person from the responsibility map; the answer unblocks the tickets.
 - [ ] A knowledge base document kept in Linear reaches the roles named in the profile and no other role; an ADR that is not accepted reaches no role; an agent cannot change a document, and it never appears in a ticket's diff.
 - [ ] A knowledge base document edited in Linear during a run pauses the affected tickets and raises a question; the new text is not used before the answer.
-- [ ] An agent's comment and status change appear in the Linear feature without a human; an attempt of an agent to approve the plan or accept the result is refused. The Linear token is absent from containers, prompts, logs and reports.
+- [ ] An agent's comment and status change appear in the Linear feature without a human; a plan with a blocking question does not start before a human answers; an agent cannot accept the result. The Linear token is absent from containers, prompts, logs and reports.
 - [ ] The "e2e before code" gate: a scenario without a test, or a test that passes before the implementation, stops the feature's tickets from starting.
 - [ ] Mutation gate: a ticket with a deliberately weak test is returned to the executor with the list of surviving mutants.
 - [ ] Database invariants: a scenario that violates an invariant fails the gate. A migration that does not apply to a previous-version database or does not roll back is rejected.
@@ -374,9 +374,9 @@ Stage C metrics. The same criteria apply to stages A and B, except duration.
 | Criterion | Threshold | Data source |
 |---|---|---|
 | The run reached the acceptance gate | yes | run report |
-| Duration from plan approval to pull requests | at most 96 hours | run report |
+| Duration from the start of the epic to pull requests | at most 96 hours | run report |
 | Tickets closed per the ticket DoD without a human | at least 90% (proposed) | beads |
-| Requests to people after plan approval | at most 5 per run (proposed) | Linear |
+| Requests to people after the start of the epic | at most 5 per run (proposed) | Linear |
 | Manual interventions in the system (manual restart, state edits) | 0 | orchestrator journal |
 | E2e regression over all Gherkin scenarios on the epic branches | 100% green | CI |
 | Database invariants in regression | 0 violations | CI |

@@ -10,6 +10,7 @@ export interface Settings {
   limits: { attempts: number; crashes: number; ticket_minutes: number; parallel: number };
   accounts: { limit_pause_minutes: number };
   knowledge: { check_minutes: number };
+  watch: { poll_seconds: number; quiet_seconds: number; retry_minutes: number };
   lease: { heartbeat_seconds: number; reclaim_grace_seconds: number; poll_seconds: number };
   models: Record<ModelTier, string>;
   sandbox: { image: string; memory: string; cpus: number; network: { proxy_image: string; allow: string[] } };
@@ -36,6 +37,8 @@ export interface RepoProfile {
 export interface Profile {
   repos: RepoProfile[];
   knowledge?: KnowledgeSource[];
+  /** The team `forge watch` takes features from, by its key, and the names of the statuses it moves them to. */
+  linear?: { team: string; statuses?: { in_progress?: string; acceptance?: string } };
   budgets?: { ticket_minutes?: number };
 }
 

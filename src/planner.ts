@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AccountPool } from "./accounts.ts";
-import type { AgentResult, ProviderAdapter } from "./adapter.ts";
+import type { ProviderAdapter } from "./adapter.ts";
+import { agentCaller } from "./call.ts";
 import type { Profile, RoleSpec, Settings } from "./config.ts";
 import { exec, execOk } from "./exec.ts";
 import type { Journal } from "./journal.ts";
@@ -49,6 +50,8 @@ export interface PlannerDeps {
   feature: (id: string) => Promise<Feature>;
   dataDir: string;
   runId: string;
+  /** What git needs to read the repositories, if they are private. */
+  gitEnv?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
 }
 
@@ -116,8 +119,9 @@ export function planText({ feature, plan }: Draft): string {
  * section 3), and a human approves it. Only then are the tickets written, by Forge itself (FR-9).
  */
 export function createPlanner(deps: PlannerDeps) {
-  const { tracker, journal, adapter, pool, profile, settings, role, knowledge, dataDir, runId } = deps;
+  const { tracker, journal, profile, settings, role, knowledge, dataDir, runId } = deps;
   const log = deps.log ?? (() => {});
+  const call = agentCaller(deps);
   const plans = join(dataDir, "plans");
   const pathOf = (id: string) => join(plans, `${id}.json`);
 
@@ -147,38 +151,11 @@ export function createPlanner(deps: PlannerDeps) {
     return parts.join("\n");
   }
 
-  /** One call on the first account that can serve it. A used-up limit is not an attempt (FR-15). */
-  async function call(featureId: string, attempt: number, workdir: string, text: string): Promise<AgentResult> {
-    for (;;) {
-      const next = pool.acquire();
-      if (next.status !== "ok") {
-        throw new Error(next.status === "paused" ? `Every account is at its limit until ${next.until.toISOString()}; run the command again then` : "The token of every account is rejected");
-      }
-      const started = new Date();
-      const result = await adapter.run({
-        workdir, role, task: text, modelTier: role.model_tier, model: settings.models[role.model_tier], account: next.account,
-        timeoutMs: settings.limits.ticket_minutes * 60_000, knowledge: knowledge?.dirFor(role.id),
-        logPath: join(dataDir, "logs", `${featureId}-${started.getTime()}-planner.log`),
-      });
-      pool.report(next.account, result);
-      const outcome = result.status === "done" ? "ok" : result.status === "failed" ? "fail" : result.status;
-      journal.agentCall({
-        run_id: runId, epic_id: featureId, ticket_id: null, repo: null, role: role.id, model: result.model, account_id: next.account.id,
-        attempt, started_at: started.toISOString(), duration_s: result.usage.durationS, tokens_in: result.usage.tokensIn ?? null,
-        tokens_out: result.usage.tokensOut ?? null, tokens_cache: result.usage.tokensCache ?? null, api_price_usd: result.usage.apiPriceUsd ?? null,
-        outcome, reason_code: result.status === "limit" ? "LIMIT_HIT" : result.status === "crash" ? "AGENT_CRASH" : null,
-      });
-      if (result.status !== "limit") return result;
-      log(`${featureId}: account ${next.account.id} is at its limit`);
-    }
-  }
-
   return {
     /** Drafts a plan, or changes the last one by a human's remarks. Nothing is written to beads. */
     async draft(id: string, remark?: string): Promise<Draft> {
       await refuseIfPlanned(id);
       const before = await saved(id);
-      if (remark && !before) throw new Error(`There is no plan of ${id} yet`);
       const remarks = [...(before?.remarks ?? []), ...(remark ? [remark] : [])];
       const feature = await deps.feature(id);
 
@@ -188,7 +165,7 @@ export function createPlanner(deps: PlannerDeps) {
       try {
         for (const repo of profile.repos) {
           const dir = join(workdir, repo.id);
-          await execOk("git", ["-c", "core.autocrlf=false", "clone", "-q", repo.url, dir]);
+          await execOk("git", ["-c", "core.autocrlf=false", "clone", "-q", repo.url, dir], { env: { ...process.env, ...deps.gitEnv } });
           // The branch an epic starts from (design section 2); without it, the default one.
           await exec("git", ["-c", "core.autocrlf=false", "checkout", "-q", "--detach", "origin/dev"], { cwd: dir });
         }
@@ -196,7 +173,7 @@ export function createPlanner(deps: PlannerDeps) {
         let failed: Plan | null = null;
         for (let attempt = 1; attempt <= settings.limits.attempts; attempt++) {
           log(`${id}: planning (attempt ${attempt})`);
-          const result = await call(id, attempt, workdir, task(feature, before, remarks, mistakes, failed));
+          const result = await call(role, id, workdir, task(feature, before, remarks, mistakes, failed), { attempt, knowledge });
           failed = result.status === "done" ? parsePlan(result.resultJson) : null;
           mistakes = failed ? mistakesIn(failed, profile, knowledge) : [`No plan in the required format (${result.status}: ${result.summary.slice(0, 200)})`];
           if (failed && mistakes.length === 0) {

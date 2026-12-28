@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["feature", "reason"],
+  "properties": {
+    "feature": { "type": ["string", "null"], "description": "The identifier of the chosen issue, or null" },
+    "reason": { "type": "string" }
+  }
+}
