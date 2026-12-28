@@ -174,6 +174,56 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
   await assert.rejects(client.documents({ document: "d" }), (e: Error) => /unreachable/.test(e.message) && !/secret/.test(e.message));
 });
 
+test("issues to choose from, comments, answers and statuses go through the Linear API", async () => {
+  const sent: { query: string; variables: any }[] = [];
+  const comments: any[] = [];
+  const node = (n: number, over: object) => ({
+    identifier: `MOD-${n}`, title: "T", description: null, url: "u", priorityLabel: "High", project: null, assignee: null, labels: { nodes: [{ name: "Epic" }] },
+    inverseRelations: { nodes: [] }, ...over,
+  });
+  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, state: { type: state } } });
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const { query, variables } = JSON.parse(text);
+    sent.push({ query, variables });
+    const data = (): unknown => {
+      if (query.includes("commentCreate")) return comments.push(variables.input), { commentCreate: { success: true } };
+      if (query.includes("issueUpdate")) return { issueUpdate: { success: true } };
+      if (query.includes("parent:")) return { comments: { nodes: [
+        { id: "2", body: "second", createdAt: "2026-12-28T02:00:00Z", user: { id: "x" } }, { id: "3", body: "a bot", createdAt: "2026-12-28T03:00:00Z", user: null },
+        { id: "1", body: "first", createdAt: "2026-12-28T01:00:00Z", user: { id: "x" } },
+      ] } };
+      if (variables.issues) return { comments: { nodes: [["b", "02"], ["a", "01"]].map(([body, day]) => ({ body, createdAt: `2026-12-${day}`, issue: { id: variables.issues[0] } })) } };
+      if (query.includes("comments(")) return { comments: { nodes: comments.filter((c) => c.id === variables.id) } };
+      if (query.includes("states")) return { issue: { id: "uuid", team: { states: { nodes: [{ id: "s1", name: "In Progress" }] } } } };
+      const nodes = variables.after
+        ? [node(3, { assignee: { isMe: false } }), node(4, { assignee: { isMe: true } })]
+        : [node(1, { inverseRelations: { nodes: [by(8, "blocks", "unstarted"), by(9, "blocks", "completed"), by(7, "related", "unstarted")] } })];
+      return { issues: { nodes, pageInfo: { hasNextPage: !variables.after, endCursor: "c1" } } };
+    };
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ data: data() }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const client = linearClient("k", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  try {
+    const found = await client.candidates("MOD");
+    assert.deepEqual(found.map((c) => [c.id, c.blockedBy.map((b) => b.id), c.taken]), [["MOD-1", ["MOD-8"], false], ["MOD-3", [], true], ["MOD-4", [], false]]);
+    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", comments: ["a", "b"] }]);
+    await client.comment("MOD-1", "uuid-1", "Hello");
+    await client.comment("MOD-1", "uuid-1", "Hello");
+    assert.deepEqual(comments, [{ id: "uuid-1", issueId: "MOD-1", body: "Hello" }], "sent once");
+    assert.deepEqual((await client.replies("uuid-1")).map((r) => r.body), ["first", "second"]);
+    await client.move("MOD-1", "In Progress");
+    assert.deepEqual(sent.at(-1)!.variables, { id: "uuid", stateId: "s1" });
+    await assert.rejects(client.move("MOD-1", "Review"), /no status Review/);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
 test("a key comes from the environment or from .env of the data folder, and a missing one is explained", async () => {
   const dir = await mkdtemp(join(tmpdir(), "forge-env-"));
   assert.throws(() => openKeys(dir, {}).get("LINEAR_API_KEY"), /LINEAR_API_KEY is not set: add a line .*\.env/);

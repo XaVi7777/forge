@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["feature", "reason", "links"],
+  "properties": {
+    "feature": { "type": ["string", "null"], "description": "The identifier of the chosen issue, or null" },
+    "reason": { "type": "string" },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feature", "blocker", "blocks", "reason", "comment"],
+        "properties": {
+          "feature": { "type": "string", "description": "The identifier of the blocked issue" },
+          "blocker": { "type": "string", "description": "The identifier of the issue that blocks it" },
+          "blocks": { "type": "boolean" },
+          "reason": { "type": "string" },
+          "comment": { "type": ["string", "null"], "description": "The comment for the blocked issue if the link does not block, or null" }
+        }
+      }
+    }
+  }
+}

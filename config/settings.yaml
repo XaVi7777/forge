@@ -20,6 +20,12 @@ accounts:
 knowledge:
   check_minutes: 10   # proposed; how often a run looks whether the product documents have changed
 
+# `forge watch` (design 9.4).
+watch:
+  poll_seconds: 60    # proposed; how often Linear is asked for new issues and answers
+  quiet_seconds: 60   # proposed; an answer is taken when nobody has added to it for this long
+  retry_minutes: 15   # proposed; the longest pause between tries while something keeps failing
+
 # Model tier -> provider model. The only place that names models (FR-13).
 models:
   strong: opus

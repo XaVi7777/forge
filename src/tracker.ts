@@ -46,6 +46,8 @@ export interface Tracker {
   /** Merges the patch into the ticket metadata. */
   setMetadata(id: string, patch: Record<string, unknown>): Promise<void>;
   close(id: string, reason: string): Promise<void>;
+  /** Gives a blocked ticket back to the queue with all its attempts, and what a human said added to its description. */
+  reopen(id: string, note: string): Promise<void>;
   /** The epic of a Linear feature, closed ones included. */
   epicOf(feature: string): Promise<string | undefined>;
   /** Creates the epic and its tickets, all or nothing. Returns the id of the epic. */
@@ -118,6 +120,11 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
     },
     async close(id, reason) {
       await ok(["close", id, "--reason", reason]);
+    },
+    async reopen(id, note) {
+      const { description } = ticket(JSON.parse(await ok(["show", id, "--json"]))[0]);
+      await ok(["update", id, "--description", `${description}\n\nA human added, after earlier attempts had failed:\n${note}`,
+        "--metadata", JSON.stringify({ attempts: 0, crashes: 0 }), "-s", "open"]);
     },
     async epicOf(feature) {
       const rows = JSON.parse(await ok(["list", "--type", "epic", "--metadata-field", `feature=${feature}`, "--all", "--limit", "0", "--json"]));

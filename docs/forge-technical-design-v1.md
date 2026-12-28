@@ -69,7 +69,7 @@ Rules for working with several repositories:
 | Executor | Writes the code and unit tests of one ticket | Ticket, scenarios, rules, pitfalls | Ticket branch and report | Edit scenarios, e2e, rules, other repositories |
 | Verifier | Independently checks a ticket: criteria, tests, diff | Ticket and diff, without the executor's conversation | Verdict with a reason code | Edit code |
 | Analysis agent | Finds recurring failure reasons, creates pitfalls, prepares rule PRs | Event journal | Pitfalls, PRs to the platform repository | Weaken checks |
-| Product manager | Speaks for the run in the Linear feature: moves its status, writes the daily summary, comments on what matters to people (9.2) | Epic progress and metrics from the orchestrator, notes of other agents, knowledge base | Posts | Write code or tickets, change the scope, approve the plan, accept the result |
+| Product manager | Chooses the next feature (9.4). Speaks for the run in the Linear feature: moves its status, writes the daily summary, comments on what matters to people (9.2) | Epic progress and metrics from the orchestrator, notes of other agents, knowledge base | Posts | Write code or tickets, change the scope, answer questions for a human, accept the result |
 
 No agent has access to beads. The planner's plan, QA's bugs and the executor's `found_issues` come back as data in the role result, and the orchestrator, the only writer, records them as tickets.
 
@@ -198,7 +198,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | # | Gate | Checks | Who decides | On failure |
 |---|---|---|---|---|
 | 1 | Input | Completeness of input per the specification table, consistency of the PRD and the specification, mockups cover the screens | Researcher, then the orchestrator by the checklist | Questions to Linear with tags; the run does not start |
-| 2 | Plan | Every requirement is covered by a scenario, every scenario by tickets; every document a ticket names exists; no dependency cycles; ticket size within the limit; data model and invariants are present | Plan reviewer, then a human | Back to the planner with remarks |
+| 2 | Plan | Every requirement is covered by a scenario, every scenario by tickets; every document a ticket names exists; no dependency cycles; ticket size within the limit; data model and invariants are present | Plan reviewer; a human answers the blocking questions | Back to the planner with remarks |
 | 3 | Scaffold | Every profile command runs and passes; one end-to-end test is green; CI is green | Orchestrator | Scaffold tickets are returned |
 | 4 | E2e before code | Each scenario of the feature has a test; the tests fail before implementation for the expected reason | Orchestrator | Feature tickets do not start |
 | 5 | Ticket | Build, types, lint, format, unit tests, coverage, mutation on changed lines, secret scan, no weakened tests, changes within allowed paths | Orchestrator, automatically | Returned with a reason code |
@@ -208,7 +208,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | 9 | Acceptance | The set of linked PRs and the run report | Human | Remarks become tickets |
 | 10 | Release | Release branch, merge into `main`, tag | Human | Outside V1 |
 
-Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then a human decides: remarks make a new plan (all earlier remarks stay in force), approval makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be approved. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3; the questions reach the human in the terminal, and in Linear once posts are built (stage 2b).
+Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then `forge watch` (9.4) accepts a plan without blocking questions by itself and asks a human about the others. With the command `forge plan` a human decides: remarks make a new plan (all earlier remarks stay in force), `--approve` accepts it. Accepting makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be accepted. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3.
 
 A gate result is always a machine-readable record: gate, verdict, reason code, link to the evidence (log, test report). Reason codes form a closed dictionary in the platform repository, for example `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL`, `E2E_FAIL`, `COVERAGE_LOW`, `MUTATION_LOW`, `TEST_WEAKENED`, `OUT_OF_SCOPE_PATH`, `CONTRACT_BREAK`, `INVARIANT_VIOLATION`, `MIGRATION_FAIL`, `SECRET_FOUND`, `CRITERIA_NOT_MET`, `MERGE_CONFLICT`, `BUDGET_EXCEEDED`, `SPEC_CONTRADICTION`, `AGENT_CRASH`, `LIMIT_HIT`. A new code is added through the slow loop.
 
@@ -221,7 +221,7 @@ Gate 7 outcomes. A conflict during the rebase fails the gate with `MERGE_CONFLIC
 ### 7.1 Gherkin scenarios
 
 - Scenarios live in `features/<epic>/*.feature` in the service repository. Each has an identifier tag such as `@SC-0142` and a tag of the requirement it covers.
-- The planner writes them; a human approves them together with the plan. After approval the file is read-only for executors and QA. A change is possible only through a question to a human.
+- The planner writes them; they are part of the plan. Once it is accepted, the file is read-only for executors and QA. A change is possible only through a question to a human.
 - An e2e test refers to the scenario ID in its title. The orchestrator checks the mapping "scenario to test" mechanically.
 - Cucumber is optional. By default the tests are ordinary tests of the stack's e2e framework (Playwright for the web profile) with the scenario ID in the name.
 
@@ -295,9 +295,9 @@ Every question is published at once (section 9). Blocked tickets wait, the rest 
 
 ## 9. Linear integration
 
-- **Start.** A feature moved to the status "ready for development" starts the intake. The status names are configured in `product.yaml` (to be provided by Ivan).
-- **Statuses.** Forge moves the feature: ready for development, audit, plan awaiting approval, in progress, awaiting acceptance, done. Pausing and blocking are shown by a label, not a status.
-- **Plan approval.** A comment with a link to the plan; approval is a status change or a reply by the responsible person.
+- **Start.** Forge chooses the next feature itself (9.4).
+- **Statuses.** Forge moves the feature to "in progress" and "awaiting acceptance"; a human moves it to "done". The names are configured in `product.yaml`. Pausing and blocking are shown by a label, not a status.
+- **Plan.** A comment with the tickets, what is left out and the assumptions. It waits for a reply only if there are blocking questions.
 - **Daily summary.** One comment per day in the feature: progress (closed and total), spend and budget share, efficiency metrics against the previous day, blocked tickets, open questions, new pitfalls.
 - **Questions.** A comment in the feature for each question, tagging the responsible person from `owners.yaml`. A reply in its thread unblocks the tickets; the orchestrator reads replies by webhook or polling.
 - **Commands.** `/forge pause`, `/forge resume`, `/forge report` in a feature comment. Commands are accepted only from people listed in `owners.yaml`.
@@ -325,7 +325,7 @@ The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one
 - **Delivery.** Agents see the documents of their role as files in a separate read-only mount (12.1), with an index of titles and a line on what each is about: its `**Summary:**` line, or the beginning of its first paragraph. The task names the documents of the ticket (11.4) that the role gets, or only the index if there are none, so the context stays short (NFR-9) however many documents the product has. A ticket that names a document agents cannot get stops the run before any agent call. The files are outside the worktree, so they cannot be edited or get into a commit.
 - **Versions.** For every document the event journal records the id, the title, `updatedAt` and a hash of the text for the run. A change is a different hash, or a document added to or gone from a source; a new `updatedAt` with the same text is not a change.
 - **Change during a run (FR-8).** The orchestrator compares the sources with the snapshot on start and every 10 minutes (proposed). On a change it starts no new agent call and no merge for the affected tickets and asks a human: accept the new version or keep the old one for this epic. Affected are the tickets that name the document in their `Documents` field (11.4); a ticket without that field counts as affected by every document its roles receive. Closed tickets are not redone; the question says how many were closed on the old version. A check that fails because Linear is unreachable is logged and repeated, and the run goes on with the snapshot.
-- **Before questions in Linear are built** (stage 2b, 12.3), a change concerns the whole epic: agents at work finish, nothing new starts, and the run ends with the outcome `knowledge_changed` and the list of documents; the human answers by starting the run again with `--knowledge accept` or `--knowledge keep`.
+- **Today** a change concerns the whole epic: agents at work finish, nothing new starts, and the run ends with the outcome `knowledge_changed` and the list of documents; the human answers in the feature (9.4), or by starting `forge run` again with `--knowledge accept` or `--knowledge keep`.
 
 ### 9.2 Posts of agents
 
@@ -339,16 +339,42 @@ An agent decides what to say, the orchestrator says it (FR-73). A role result ma
 | `comment` | At once | A comment in the feature; the product manager only |
 | `note` | In the daily summary | |
 
-- Only the product manager moves the feature. The statuses it may set are listed in its role file (`linear_statuses`); the orchestrator refuses any other, and always refuses a move that approves the plan or accepts the result. The other roles have none: an executor or a verifier sees one ticket of many and cannot judge the state of the feature.
+- Only the product manager moves the feature. The statuses it may set are listed in its role file (`linear_statuses`); the orchestrator refuses any other, and always refuses a move that accepts the result. The other roles have none: an executor or a verifier sees one ticket of many and cannot judge the state of the feature.
 - The orchestrator calls the product manager when the run starts or ends, when a gate of the whole epic passes or fails, when the whole run stops, and once a day for the summary. It gets the numbers computed by the orchestrator and does not compute its own. Its calls are in the event journal like any other. The run does not depend on it: a failed call is logged, and the next occasion calls it again.
 - A post names its author: the role and the ticket. Its text passes the secret scan first; a post with a finding is not published and becomes a signal.
 - Posts wait in the event journal until Linear confirms them, so an outage or a restart neither loses nor repeats one (how to make creation idempotent in the Linear API: to verify).
 
 ### 9.3 Access and the link to the feature
 
-- Keys that the orchestrator itself uses live in one file, `.env` in the data folder, as `NAME=value` lines: `LINEAR_API_KEY` for Linear and `ACCOUNT_TOKEN_<id>` for every account of the pool (11.2). The platform repository holds `.env.example` with every name, what it is for and where to get it, so a new person copies it and fills in their own keys. A variable already set in the environment of the process wins over the file, for servers and Docker Compose. The file has 600 permissions, and one that others can read is refused; on Windows, which has no permission bits, they are not checked and the file is protected by the access list of the user's folder. It lies outside every repository, and of its values only the token of the account that serves a call enters that call's container. If a key the profile needs is missing, the run does not start, and the message names the variable and the file. The file is read anew at every use, so a key can be replaced during a run. Product secrets are another file (12.1), because containers do get them.
-- The Linear key is a personal API key limited to the product's team: `Read` is enough for stage 2a; stage 2b also needs the rights to create comments and to update issues (for a feature that is a Linear project: to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
+- Keys that the orchestrator itself uses live in one file, `.env` in the data folder, as `NAME=value` lines: `LINEAR_API_KEY` for Linear, `GITHUB_TOKEN` for the product's repositories on GitHub and `ACCOUNT_TOKEN_<id>` for every account of the pool (11.2). The platform repository holds `.env.example` with every name, what it is for and where to get it, so a new person copies it and fills in their own keys. A variable already set in the environment of the process wins over the file, for servers and Docker Compose. The file has 600 permissions, and one that others can read is refused; on Windows, which has no permission bits, they are not checked and the file is protected by the access list of the user's folder. It lies outside every repository, and of its values only the token of the account that serves a call enters that call's container. If a key the profile needs is missing, the run does not start, and the message names the variable and the file. The file is read anew at every use, so a key can be replaced during a run. Product secrets are another file (12.1), because containers do get them.
+- The Linear key is a personal API key limited to the product's team: `Read` is enough for stage 2a; `forge watch` also needs `Write` for comments and statuses (for a feature that is a Linear project: to verify). Whether posts can appear under a "Forge" name instead of the token's owner: to verify.
+- The GitHub token reaches git through the environment of the command, never in its arguments, a URL or the configuration of a clone. It is limited to the product's repositories, contents and pull requests. No agent gets it.
 - The feature of an epic is a Linear issue or a Linear project; its id is stored in the metadata of the beads epic (FR-6). Comments and statuses of a project work differently from those of an issue (to verify).
+
+### 9.4 Working without being started for each feature
+
+`forge watch` runs until it is stopped and does one thing at a time, in this order:
+
+1. Sends what Linear has not confirmed yet. Nothing else happens until that succeeds.
+2. Goes on with the feature in work: planning, or the run of its epic.
+3. Takes up a feature whose question a human has answered. An answer counts when nobody has added to the thread for a minute (proposed).
+4. Chooses the next feature. The orchestrator drops the issues that are started or finished, blocked by an unfinished one, assigned to somebody other than the owner of the key, or already taken by Forge. The product manager role chooses among the rest, or nothing, and says why. When it chooses nothing, it is not asked again until one of the issues, a blocked one included, changes. The same call judges every link of the blocked issues from the texts of both and the comments of the blocker: a blocker that is settled in its comments but still open, or that matters only later, does not prevent writing the code. The log has the reason for each link. Forge then comments on the blocked issue, once for a link, why that is so and asks to close the blocker or remove the link. It never removes a link and never starts a blocked issue; when people do that, the issue is a candidate like any other.
+
+If there was nothing to do, it looks again in a minute (proposed; `--poll`, `FORGE_POLL_SECONDS` in `.env` or `watch.poll_seconds` in the settings, in this order). After a failure the pause doubles up to 15 minutes (proposed).
+
+| What happens | In the feature | Continues |
+|---|---|---|
+| The plan has no blocking questions | The plan as a comment, status "in progress" | At once |
+| The plan has blocking questions, or none could be made | The questions with recommended answers | After a reply in the thread |
+| Tickets were blocked after all their attempts | The tickets with their reasons and the verifier's findings | After a reply; it is added to the blocked tickets, which get new attempts |
+| The product documents changed (9.1) | A question | After the reply `accept` or `keep` |
+| The epic is finished | Links to the pull requests, status "awaiting acceptance" | A human accepts |
+
+- One feature is built at a time; a feature that waits for an answer does not hold the others. Epics start from the `dev` of the repositories, so a feature that builds on an unaccepted one must be marked as blocked by it in Linear.
+- Hand-over: the epic branch is pushed and a pull request opened into `dev`, or into the default branch if there is no `dev`. For a repository that is not on GitHub the comment names the local branch. Forge never merges a pull request.
+- State: `watch.json` in the data folder, saved before each step: the stage of every feature and the comments and statuses still to be sent. A comment gets its id from Forge, and the id is looked up before sending, so a restart neither loses nor repeats one. A crash while planning plans again; one during a run continues it (section 5).
+- The keys of `.env` are removed from every text before it is sent.
+- These comments are written by the orchestrator from data. Posts of the agents themselves (9.2), tags from `owners.yaml`, commands and daily summaries are not built.
 
 ## 10. Cost tracking and efficiency
 
@@ -417,8 +443,7 @@ A deterioration of the first-pass rate or the waste share by more than 10 percen
 ```yaml
 # product.yaml (service repository)
 forge_version: 1.0.3
-linear: { team: <id>, statuses: { ready: "...", audit: "...", plan_approval: "...",
-                                  in_progress: "...", acceptance: "...", done: "..." } }
+linear: { team: MOD, statuses: { in_progress: "In Progress", acceptance: "In Review" } }   # the key of the team; the statuses are optional, these are the defaults
 knowledge:                                        # optional (9.1)
   - id: adr
     linear: { project: <id>, title_prefix: "ADR-" }   # or { issue: <id>, title_prefix: ... }
@@ -568,9 +593,10 @@ Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git r
 | 2 | Verifier, merge queue, branch protection, parallel agents, account pool with a pause on limits | 10 tickets in parallel into an epic branch |
 | 2a | Knowledge base from Linear and the service repository, read only (9.1) | Agents work from the product's ADRs; a changed document stops the run with a question |
 | 2b | Posts of agents in Linear: comments, questions, blocks, statuses; the product manager role (9.2) | A human follows and unblocks a run from the Linear feature |
-| 2c | The planner on its own: a Linear feature into tickets, approved by a human (6, "Gate 2 today") | Forge writes the tickets of an epic |
+| 2c | The planner on its own: a Linear feature into tickets (6, "Gate 2 today") | Forge writes the tickets of an epic |
+| 2d | `forge watch`: chooses features, asks and reports in Linear, opens pull requests (9.4) | Forge is started once and works through the features |
 | 3 | Researcher, the rest of the planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
-| 4 | Linear: start from a feature status, daily summaries, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
+| 4 | Linear: daily summaries, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
 | 5 | Several repositories, contracts, manifest, QA in a browser, mutation and invariant gates, fast pitfall loop | **Stage B run** (40-60 tickets, frontend and backend) |
 | 6 | Reference tasks from stage A, slow loop, pitfall reminders, hardening from stage B findings | **Stage C run** (100-150 tickets, 3-4 days) |
 
@@ -595,11 +621,14 @@ Decisions of 2026-12-25:
 Decisions of 2026-12-28:
 
 - Forge writes the tickets of an epic itself, so the planner is built before the rest of stage 3 and before stage 2b (stage 2c). It is a separate role on the `strong` tier.
+- Forge works without being started for each feature (stage 2d). A human no longer approves a plan that has no blocking questions; the human reviews the pull request.
+- An agent chooses the features among all issues of the team; no label or status marks them.
+- Questions and answers live in Linear only. Slack gets them through Linear's own integration.
 
 ## 13. Open questions
 
 - [ ] Confirm the skill format: existing Claude Code skills as the basis with a neutral source (section 4).
-- [ ] The responsibility map and the Linear status names (section 9). Ivan will send them.
+- [ ] The responsibility map (section 9). Ivan will send it.
 - [ ] Results of the four manual checks (section 12.2) and who performs them.
 - [ ] Agree all numbers marked "(proposed)", including the model tiers by role.
 - [ ] Transport for Linear replies: webhook (needs a public address) or polling (works locally). Polling is assumed for V1.

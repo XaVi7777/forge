@@ -4,9 +4,9 @@
 
 Forge is a platform for autonomous software development. It takes a product's PRD, requirements specification and design mockups, and builds the product from scratch: it audits the input, splits the work into 100-150 tickets, runs on its own for 3-4 days and delivers verified code as pull requests.
 
-A human takes part at two points: approving the plan before the run and accepting the result after it.
+A human takes part at two points: answering the blocking questions of a plan, if there are any, and accepting the result.
 
-> **Status: early development, build stage 2 of 6.** Forge can already take a ready set of tickets and turn them into merged, checked commits without a human: several tickets at a time, each through an executor agent, automatic checks, an independent verifier and a merge queue. It cannot yet plan the work from documents, talk to people through Linear or open pull requests. See [What works today](#what-works-today). Forge is the working name.
+> **Status: early development, build stage 2 of 6.** Started once, Forge can choose a feature in Linear, split it into tickets, turn them into merged, checked commits, ask its questions in Linear and open a pull request. The way from Linear to the pull request as a whole has been tried only in automated tests. It cannot yet audit the input documents or test the assembled product. See [What works today](#what-works-today). Forge is the working name.
 
 ## Contents
 
@@ -42,12 +42,12 @@ AI agents write code well on the scale of one task and badly on the scale of one
 
 ## How a full run works
 
-This is the target pipeline of V1: ten gates from documents to a release. Gates 5-7 are built; the rest is ahead.
+This is the target pipeline of V1: ten gates from documents to a release. Gates 5-7 are built and gate 2 in part; the rest is ahead.
 
 ```mermaid
 flowchart LR
   In["PRD, specification,<br/>mockups"] --> G1["1. Input audit"]
-  G1 --> G2["2. Plan<br/>(human approves)"]
+  G1 --> G2["2. Plan<br/>(human answers questions)"]
   G2 --> G3["3. Scaffold"]
   G3 --> G4["4. E2e before code"]
   G4 --> G5["5. Ticket"]
@@ -60,7 +60,7 @@ flowchart LR
 ```
 
 1. **Input audit.** The researcher checks the documents for completeness and contradictions. Questions go to people before the run, not in the middle of it.
-2. **Plan.** The architect-planner prepares the architecture, the data model, API contracts, Gherkin scenarios and the ticket graph. A human approves the plan.
+2. **Plan.** The architect-planner prepares the architecture, the data model, API contracts, Gherkin scenarios and the ticket graph. A plan without blocking questions starts at once.
 3. **Scaffold.** A walking skeleton is created in empty repositories; every command of the project profile really passes.
 4. **E2e before code.** QA writes end-to-end tests from the scenarios. They must fail before the implementation.
 5. **Ticket.** An executor implements one ticket in its own branch, worktree and container.
@@ -75,7 +75,7 @@ flowchart LR
 | Gate or part | State |
 |---|---|
 | 1. Input audit | Not built (stage 3) |
-| 2. Plan | **Works in part**: the planner splits one Linear feature into tickets, Forge checks the plan, a human approves it. No plan reviewer, Gherkin scenarios, contracts or data model yet (stage 3). Tried with a real agent on one feature (2026-12-28) |
+| 2. Plan | **Works in part**: the planner splits one Linear feature into tickets, Forge checks the plan and starts it, or asks its blocking questions. No plan reviewer, Gherkin scenarios, contracts or data model yet (stage 3). Tried with a real agent on one feature (2026-12-28) |
 | 3. Scaffold | Not built (stage 3) |
 | 4. E2e before code | Not built (stage 3) |
 | 5. Ticket | **Works.** Executor in a container, then the project's own check commands |
@@ -87,7 +87,8 @@ flowchart LR
 | Account pool and limits | **Works** with a scripted agent; a really exhausted subscription has not been observed yet |
 | Sandbox with a closed network | **Works** |
 | Product documents (ADR, PRD, contracts) for agents | **Works**: read from Linear or the service repository. Tried with a real agent on two tickets and seven ADRs from Linear (2026-12-28) |
-| Posting to Linear, pull requests, push to a remote | Not built |
+| `forge watch`: choosing features in Linear, questions, statuses, pull requests | **Built**, checked by tests with a scripted agent and stand-ins for Linear and GitHub. With a real agent and real issues only the choice of a feature was tried (2026-12-28) |
+| Posts of the agents themselves, daily summaries, commands in Linear | Not built |
 
 What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a toy Node.js library (three independent tickets and one depending on two of them) was closed in 2 minutes 12 seconds, every ticket on the first attempt, with Claude Sonnet as the executor and Claude Opus as the verifier, all in containers with the closed network. Returns, verifier rejections, merge conflicts and limit pauses are covered only by automated tests with a scripted agent.
 
@@ -102,19 +103,20 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Tracker | Tickets and dependencies in beads. Only the orchestrator writes to it | `src/tracker.ts` |
 | Workspace | Git: a clone per repository, a worktree and branch per ticket, the merge queue | `src/workspace.ts` |
 | Gates | The ticket gate (project check commands) and the verifier's verdict | `src/gate.ts`, `src/verifier.ts` |
-| Planner | Turns a Linear feature into a plan, checks it, writes the approved one to beads | `src/planner.ts` |
+| Watcher | Goes from feature to feature without a human: chooses, plans, runs, asks, hands over | `src/watch.ts`, `src/github.ts` |
+| Planner | Turns a Linear feature into a plan, checks it, writes the accepted one to beads | `src/planner.ts` |
 | Knowledge base | The product documents of each role: reads them, keeps a snapshot, notices changes | `src/knowledge.ts`, `src/linear.ts` |
 | Journal | Every agent call and gate result in SQLite | `src/journal.ts` |
-| Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
+| Roles | Executor, verifier, planner and product manager described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
 
-Planned and not built yet: the other five roles (researcher, plan reviewer, QA, analysis agent, product manager), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
+Planned and not built yet: the other four roles (researcher, plan reviewer, QA, analysis agent), daily summaries in Linear, and the layered rules, skills and pitfalls with the self-improvement loops.
 
 These repositories and folders take part in a run:
 
 - **Platform repository** — this one. The orchestrator, roles, settings.
 - **Product service repository** — a small git repository per product with the beads database (tickets) and the project profile `product.yaml`.
-- **Code repositories** — the product's code. Forge never writes to them directly: it works in its own clone.
+- **Code repositories** — the product's code. Forge works in its own clone; `forge watch` pushes only the branch of a finished feature and opens a pull request.
 - **Data folder** — a folder on the machine for one product's runs: account tokens, clones, working copies, the journal, logs. Not a git repository.
 
 ## Requirements
@@ -322,6 +324,31 @@ cd ~/toy/code
 git fetch ~/forge-data/repos/app epic/toy-hxn:epic/toy-hxn
 ```
 
+### 8. Or start it once and let it work
+
+`forge watch` does steps 5-7 by itself, feature after feature. Name the Linear team in `product.yaml`, by the letters its issues begin with:
+
+```yaml
+linear:
+  team: TOY
+  statuses: { in_progress: "In Progress", acceptance: "In Review" }   # optional; these are the defaults
+```
+
+It needs `LINEAR_API_KEY` with the right to write and, if the code is on GitHub, `GITHUB_TOKEN` ([Keys](#keys)). Then:
+
+```
+npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
+```
+
+1. Once a minute (`--poll <seconds>`, or `FORGE_POLL_SECONDS` in `.env`; 5 or more) it looks at the issues of the team that nobody has started. It skips those blocked by an unfinished issue and those assigned to another person. An agent picks the next one that is development work, or none; no label is needed. The agent also checks every blocker with its comments. If one is settled but still open, or does not prevent writing the code, Forge comments on the blocked issue and asks to close the blocker or remove the link. It does neither itself; once you have done it, the issue can be taken.
+2. The planner splits it into tickets. **You do not approve the plan**: without blocking questions Forge publishes it as a comment, moves the issue to In Progress and starts.
+3. Questions come as a comment in the issue. **Reply in the thread of that comment**; a separate comment is not read. Forge continues about a minute after your last reply, and works on other features meanwhile. It asks the same way when tickets fail for good or the product documents change.
+4. A finished feature gets a pull request into `dev` (or the default branch), a comment with the link and the status In Review. Forge never merges it: you review and merge.
+
+To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one and close that one only after its pull request is merged.
+
+Stop it with Ctrl+C and start it with the same command; it continues where it was. The computer must stay on. Every feature spends your subscription limit; when all accounts are at their limits, Forge waits.
+
 ## What happens to a ticket
 
 ```mermaid
@@ -369,9 +396,10 @@ Everything a run produces is in the data folder:
 ~/forge-data/
   accounts/
     state.json          which accounts are paused or rejected (no tokens inside)
-  .env                  all keys: account tokens and Linear, permissions 600
+  .env                  all keys: account tokens, Linear, GitHub; permissions 600
   knowledge/<epic id>/  the product documents this epic works from
   plans/                the last plan of every feature, as Markdown and JSON
+  watch.json            where `forge watch` is with every feature
   repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
   worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
   logs/                 the raw output of every agent call
@@ -435,6 +463,9 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `lease.poll_seconds` | 30 | How often a run waiting for such a lease looks again |
 | `accounts.limit_pause_minutes` | 60 | Rest of an account after a limit with no known reset time |
 | `knowledge.check_minutes` | 10 | How often a run looks whether the product documents have changed |
+| `watch.poll_seconds` | 60 | How often `forge watch` looks into Linear; `FORGE_POLL_SECONDS` in `.env` and the flag `--poll` win over it |
+| `watch.quiet_seconds` | 60 | How long nobody must have added to an answer before it is taken |
+| `watch.retry_minutes` | 15 | The longest pause between tries while something keeps failing |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
 | `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
@@ -456,7 +487,8 @@ All keys are lines `NAME=value` in one file, `.env` in your data folder (for exa
 | Line | What for | Needed |
 |---|---|---|
 | `ACCOUNT_TOKEN_<id>` | The Claude subscription agents run on; one line per account | Always, at least one |
-| `LINEAR_API_KEY` | Reading the [product documents](#product-documents) | Only if a source is in Linear |
+| `LINEAR_API_KEY` | Reading the [product documents](#product-documents) and features; comments and statuses of `forge watch` | If a source is in Linear, for `forge plan` and `forge watch` |
+| `GITHUB_TOKEN` | Reading the code, pushing the branch of a finished feature, opening the pull request | For `forge watch`, if a repository in `product.yaml` is on GitHub |
 
 **Claude**
 
@@ -468,11 +500,18 @@ All keys are lines `NAME=value` in one file, `.env` in your data folder (for exa
 
 1. Open <https://linear.app/settings/account/security> in the browser. It is the page Settings > Account > Security & Access.
 2. Find the section **Personal API keys** and create a key.
-3. Name it, for example `Forge`, choose the permission **Read** and limit it to the product's team.
+3. Name it, for example `Forge`, choose the permissions **Read** and, for `forge watch`, **Write**, and limit it to the product's team.
 4. Copy the key at once; it starts with `lin_api_`.
 5. Put it after `LINEAR_API_KEY=`.
 
-If you cannot create a key, a workspace admin has to allow it: Settings > Administration > API > Member API keys. If you have several workspaces, first switch to the one that holds the product.
+**GitHub**
+
+1. Open <https://github.com/settings/personal-access-tokens/new>. For repositories of an organization choose it as the resource owner.
+2. Under Repository access choose **Only select repositories** and the repositories of the product.
+3. Under Repository permissions set **Contents** and **Pull requests** to **Read and write**.
+4. Create the token, copy it at once; it starts with `github_pat_`. Put it after `GITHUB_TOKEN=`.
+
+If you cannot create a Linear key, a workspace admin has to allow it: Settings > Administration > API > Member API keys. If you have several workspaces, first switch to the one that holds the product.
 
 Never send a key to anyone or commit it. If one leaks, revoke it where you created it and make a new one.
 
@@ -526,7 +565,9 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 
 ## Known limitations
 
-- No planning: tickets are written by hand. Nothing is posted to Linear, no pull requests, no push to a remote: the result is a local branch in Forge's clone.
+- `forge watch` builds one feature at a time and takes a feature once: after the pull request, remarks are yours to handle. To have more done, create a new issue.
+- `forge watch` comments under the name of the key's owner, and Linear does not notify people of their own comments. Use a key of another user, or Linear's notifications in Slack. Only replies written in Linear by a user are read.
+- Pull requests are opened only on GitHub. For other repositories the result is a local branch in Forge's clone.
 - Checks are the project's own commands plus the verifier. No e2e scenarios, browser QA, mutation tests, coverage thresholds or secret scanner yet.
 - Tickets that edit the same files are not kept apart: they collide in the merge queue and one is returned, which costs an attempt.
 - Several repositories of one product have not been tried.
@@ -546,6 +587,9 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 | `Key file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
 | `LINEAR_API_KEY is not set …`, `Linear refused the key` | Put a valid key into `.env` of the data folder. See [Keys](#keys) |
+| `GITHUB_TOKEN is not set …` | A repository in `product.yaml` is on GitHub. See [Keys](#keys) |
+| `cannot go on, trying again: …` | Linear, GitHub or git did not answer as expected; the text says what. Forge repeats by itself, at most every 15 minutes |
+| `forge watch` takes nothing | The log says why the agent chose nothing. If it did not even choose, every issue is started, blocked by an unfinished one or assigned to another person |
 | `No documents for the knowledge source …` | The ids or the title prefix in `product.yaml` match nothing, no document begins with `starts_with`, or the key has no access to the team |
 | `Stopped (knowledge_changed)` | The product documents changed. Run again with `--knowledge accept` or `--knowledge keep` |
 | `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |
@@ -594,10 +638,11 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
 | 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Built; tried on 2 tickets with a real agent |
-| 2c | The planner: from a feature in Linear to approved tickets | Forge writes the tickets, a human approves them | Built; tried on one feature with a real agent |
+| 2c | The planner: from a feature in Linear to approved tickets | Forge writes the tickets | Built; tried on one feature with a real agent |
+| 2d | `forge watch`: chooses features, asks in Linear, opens pull requests | Forge is started once and works by itself | Built; only the choice was tried with a real agent |
 | 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | Next |
 | 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
-| 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |
+| 4 | Linear: summaries, commands; budgets | Control run A | |
 | 5 | Several repositories, QA in a browser, mutation and invariant gates, pitfalls | Control run B | |
 | 6 | Reference tasks, rule improvement loop, hardening | Control run C | |
 

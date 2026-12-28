@@ -1,21 +1,25 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { openAccountPool, type AccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
-import { loadProfile, loadRole, loadSettings } from "./config.ts";
+import { loadProfile, loadRole, loadSettings, pollSeconds } from "./config.ts";
 import { openKeys } from "./env.ts";
-import { openJournal } from "./journal.ts";
+import { deliver, gitAuth, githubRepo } from "./github.ts";
+import { openJournal, type Journal } from "./journal.ts";
 import { openKnowledge, type Knowledge } from "./knowledge.ts";
 import { linearClient } from "./linear.ts";
 import { lockDataDir } from "./lock.ts";
-import { createOrchestrator } from "./orchestrator.ts";
+import { createOrchestrator, type RunSummary } from "./orchestrator.ts";
 import { createPlanner, planText } from "./planner.ts";
-import { dockerSandbox } from "./sandbox.ts";
+import { dockerSandbox, type Sandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
+import { createWatcher } from "./watch.ts";
 import { gitWorkspace } from "./workspace.ts";
 
 const USAGE = `Usage:
+  forge watch --service <service repo dir> --data <data dir> [--poll <seconds>]
   forge plan --service <service repo dir> --data <data dir> --feature <Linear issue, such as MOD-27> [--remarks <text> | --approve]
   forge run --service <service repo dir> --data <data dir> --epic <beads epic id> [--knowledge accept|keep]`;
 
@@ -23,14 +27,15 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     service: { type: "string" }, data: { type: "string" }, epic: { type: "string" }, knowledge: { type: "string" },
-    feature: { type: "string" }, remarks: { type: "string" }, approve: { type: "boolean" },
+    feature: { type: "string" }, remarks: { type: "string" }, approve: { type: "boolean" }, poll: { type: "string" },
   },
 });
 const decision = values.knowledge as "accept" | "keep" | undefined;
 const planning = positionals[0] === "plan";
-const usable = planning
+const watching = positionals[0] === "watch";
+const usable = watching || (planning
   ? /^[A-Z][A-Z0-9]*-\d+$/.test(values.feature ?? "") && !(values.remarks && values.approve)
-  : positionals[0] === "run" && values.epic && [undefined, "accept", "keep"].includes(decision);
+  : positionals[0] === "run" && values.epic && [undefined, "accept", "keep"].includes(decision));
 if (!usable || !values.service || !values.data) {
   console.error(USAGE);
   process.exit(2);
@@ -54,9 +59,13 @@ const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
 const keys = openKeys(dataDir);
 const linear = () => linearClient(keys.get("LINEAR_API_KEY"));
 
-if (planning) {
+const secrets = () => ["LINEAR_API_KEY", "GITHUB_TOKEN", ...keys.names("ACCOUNT_TOKEN_")].filter((n) => keys.names(n).includes(n)).map((n) => keys.get(n));
+// Private repositories on GitHub are read with the token, if there is one.
+const gitEnv = profile.repos.some((r) => githubRepo(r.url)) && keys.names("GITHUB_TOKEN").length > 0 ? gitAuth(keys.get("GITHUB_TOKEN")) : {};
+
+if (planning || watching) {
   try {
-    await plan(values.feature!);
+    await (planning ? plan(values.feature!) : watch());
   } catch (e) {
     console.error((e as Error).message);
     process.exit(1);
@@ -67,40 +76,16 @@ if (planning) {
 let pool: AccountPool;
 let knowledge: Knowledge | undefined;
 try {
-  pool = openAccountPool({ dir: join(dataDir, "accounts"), keys, limitPauseMinutes: settings.accounts.limit_pause_minutes });
-  if (profile.knowledge?.length) {
-    knowledge = await openKnowledge({
-      sources: profile.knowledge, dir: join(dataDir, "knowledge", values.epic!), serviceDir, decision, log, linear,
-    });
-    log(`product documents: ${knowledge.documents().length}`);
-  }
+  pool = openPool();
+  knowledge = await documentsOf(values.epic!, decision);
 } catch (e) {
   console.error((e as Error).message);
   process.exit(1);
 }
+const journal = openJournal(join(dataDir, "forge.db"));
 // Alone on the data folder, so whatever containers carry its label were left by a dead orchestrator.
 const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
-
-const journal = openJournal(join(dataDir, "forge.db"));
-const orchestrator = createOrchestrator({
-  tracker: beadsTracker(serviceDir),
-  journal,
-  adapter: claudeAdapter({ sandbox }),
-  pool,
-  sandbox,
-  workspace: gitWorkspace(dataDir, `epic/${values.epic}`),
-  profile,
-  settings,
-  role: await loadRole("executor"),
-  verifier: await loadRole("verifier"),
-  knowledge,
-  dataDir,
-  epicId: values.epic!,
-  runId: `run-${new Date().toISOString()}`,
-  log,
-});
-
-const summary = await orchestrator.run();
+const summary = await runEpic(values.epic!, { pool, journal, sandbox, knowledge });
 journal.close();
 unlock();
 console.log(`Stopped (${summary.stopped}): ${summary.closed} closed, ${summary.blocked} blocked`);
@@ -112,18 +97,85 @@ for (const a of pool.accounts()) {
   else if (a.pausedUntil) console.log(`Account ${a.id}: limit, paused until ${a.pausedUntil}`);
 }
 
+function openPool(): AccountPool {
+  return openAccountPool({ dir: join(dataDir, "accounts"), keys, limitPauseMinutes: settings.accounts.limit_pause_minutes });
+}
+
+/** The product documents for an epic or, under its id, for the plan of a feature. */
+async function documentsOf(id: string, decision?: "accept" | "keep"): Promise<Knowledge | undefined> {
+  if (!profile.knowledge?.length) return undefined;
+  const knowledge = await openKnowledge({ sources: profile.knowledge, dir: join(dataDir, "knowledge", id), serviceDir, decision, log, linear });
+  log(`product documents: ${knowledge.documents().length}`);
+  return knowledge;
+}
+
+async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal; sandbox: Sandbox; knowledge?: Knowledge }): Promise<RunSummary> {
+  return createOrchestrator({
+    ...on,
+    tracker: beadsTracker(serviceDir),
+    adapter: claudeAdapter({ sandbox: on.sandbox }),
+    workspace: gitWorkspace(dataDir, `epic/${epicId}`, gitEnv),
+    profile,
+    settings,
+    role: await loadRole("executor"),
+    verifier: await loadRole("verifier"),
+    dataDir,
+    epicId,
+    runId: `run-${new Date().toISOString()}`,
+    log,
+  }).run();
+}
+
+/** `forge watch`: works through the features of the Linear team until it is stopped (design 9.4). */
+async function watch(): Promise<never> {
+  if (!profile.linear?.team) throw new Error("product.yaml does not name the Linear team: add linear: { team: <key, such as MOD> }");
+  linear(); // a missing key is reported now, not after the first feature
+  if (profile.repos.some((r) => githubRepo(r.url))) keys.get("GITHUB_TOKEN");
+  settings.watch.poll_seconds = pollSeconds(values.poll, keys.names("FORGE_POLL_SECONDS").includes("FORGE_POLL_SECONDS") ? keys.get("FORGE_POLL_SECONDS") : undefined, settings.watch.poll_seconds);
+  const tracker = beadsTracker(serviceDir);
+  const pool = openPool();
+  const journal = openJournal(join(dataDir, "forge.db"));
+  const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
+  const common = { tracker, journal, pool, profile, settings, dataDir, log, adapter: claudeAdapter({ sandbox }), runId: `watch-${new Date().toISOString()}` };
+  const plannerRole = await loadRole("planner");
+  const watcher = createWatcher({
+    ...common, linear, secrets,
+    role: await loadRole("product-manager"),
+    planner: async (id) => createPlanner({ ...common, role: plannerRole, gitEnv, feature: (f) => linear().feature(f), knowledge: await documentsOf(id, "accept") }),
+    run: async (epic, decision) => runEpic(epic, { pool, journal, sandbox, knowledge: await documentsOf(epic, decision) }),
+    deliver: (epic, feature) => deliver({
+      dataDir, repos: profile.repos, branch: `epic/${epic}`, token: () => keys.get("GITHUB_TOKEN"), title: `${feature.id}: ${feature.title}`,
+      body: `Built by Forge from ${feature.id}, epic ${epic}: one commit per ticket. Every ticket passed the project's checks and an independent verifier; a human accepts the whole.`,
+    }),
+  });
+  log(`watching the Linear team ${profile.linear.team} every ${settings.watch.poll_seconds} s`);
+  let pause = 0; // seconds; grows while something keeps failing
+  let last = "";
+  for (;;) {
+    try {
+      const busy = await watcher.step();
+      pause = busy ? 0 : settings.watch.poll_seconds;
+      last = "";
+    } catch (e) {
+      const message = (e as Error).message;
+      pause = Math.min(Math.max(pause, settings.watch.poll_seconds) * 2, Math.max(settings.watch.retry_minutes * 60, settings.watch.poll_seconds));
+      if (message !== last) log(`cannot go on, trying again: ${message}`);
+      last = message;
+    }
+    if (pause > 0) await sleep(pause * 1000);
+  }
+}
+
 /** `forge plan`: drafts the plan of a feature, changes it by remarks, or writes the approved one to beads. */
 async function plan(featureId: string): Promise<void> {
   const again = `npm run forge -- plan --service ${values.service} --data ${values.data} --feature ${featureId}`;
   const tracker = beadsTracker(serviceDir);
   const journal = openJournal(join(dataDir, "forge.db"));
   // Approval needs neither an agent nor the documents: the draft was checked against them.
-  const knowledge = profile.knowledge?.length && !values.approve
-    ? await openKnowledge({ sources: profile.knowledge, dir: join(dataDir, "knowledge", featureId), serviceDir, decision: "accept", log, linear })
-    : undefined;
+  const knowledge = values.approve ? undefined : await documentsOf(featureId, "accept");
   const planner = createPlanner({
-    tracker, journal, profile, settings, knowledge, dataDir, log,
-    pool: openAccountPool({ dir: join(dataDir, "accounts"), keys, limitPauseMinutes: settings.accounts.limit_pause_minutes }),
+    tracker, journal, profile, settings, knowledge, dataDir, log, gitEnv,
+    pool: openPool(),
     adapter: claudeAdapter({ sandbox: await dockerSandbox(settings.sandbox, { dataDir }) }),
     role: await loadRole("planner"),
     feature: (id) => linear().feature(id),
