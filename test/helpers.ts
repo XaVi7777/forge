@@ -97,6 +97,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
     lease: Partial<Settings["lease"]> = {},
     waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil" | "knowledge">> = {},
     check: Partial<Settings["knowledge"]> = {},
+    epicId = ids.epic!,
   ) {
     const settings = await loadSettings();
     return createOrchestrator({
@@ -108,13 +109,13 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       journal,
       adapter,
       sandbox: hostSandbox(),
-      workspace: gitWorkspace(dataDir, epicBranch),
+      workspace: gitWorkspace(dataDir, `epic/${epicId}`),
       profile: await loadProfile(service),
       settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,
-      epicId: ids.epic!,
+      epicId,
       runId: "test-run",
     });
   }
@@ -125,7 +126,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   /** Runs bd on the tracker's database, for what the tracker interface does not show. */
   const bd = (...args: string[]) => execOk("bd", ["-C", service, ...args], { env: BD_ENV });
 
-  return { ids, tracker, journal, orchestrator, accounts, git, bd, epicBranch, dataDir };
+  return { ids, tracker, journal, orchestrator, accounts, git, bd, epicBranch, dataDir, service };
 }
 
 /** The verifier verdict (design 11.3) as an agent result. */
