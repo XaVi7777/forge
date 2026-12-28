@@ -139,6 +139,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 - Agents and checks still run in Linux containers, so a product's commands in `product.yaml` are Linux shell commands on every machine.
 - The key file `.env` needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
 - Verified on Windows 11 with Docker Desktop: the sandbox tests, and on 2026-12-25 a run with a real agent (the three-ticket example of this guide, every ticket closed on the first attempt). CI checks on Windows everything except the containers, which its Windows machines cannot run, so after changing the sandbox run `node --test test/sandbox.test.ts` on a Windows machine.
+- For a product with many dependencies run Forge under WSL 2: a container writes small files to a Windows folder about 100 times slower. In a monorepo with 541 packages `pnpm install` did not finish in 400 seconds from a Windows folder and took 177 seconds from the Linux file system of WSL (2026-12-28).
 - Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the key file is refused.
 
 ## Installation
@@ -428,7 +429,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 **Allowing another host.** Add its exact name to `sandbox.network.allow`, for example a private package registry. Only https on port 443 and http on port 80 are served.
 
-**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
+**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, pnpm, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
 
 **More accounts.** Add more lines `ACCOUNT_TOKEN_<id>=<token>` to `.env`. They are used in turn.
 
