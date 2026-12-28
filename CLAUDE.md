@@ -116,7 +116,7 @@ Git flow, the same model Forge applies to products (design section 2):
 - `npm run typecheck` — types.
 - `npm test` — all tests (7-8 minutes locally, about 6 in CI: each test creates a real beads database, and one waits for a real 5-minute beads lease to run out). One file: `node --test test/<name>.test.ts`.
 - `npm run agent-image` — builds the sandbox image; needed before a real run and after changing `docker/agent/`.
-- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs a subscription token per account in `<data dir>/accounts/<id>.token` (permissions 600).
+- `npm run forge -- run --service <service repo> --data <data dir> --epic <beads epic id>` — a run with the real Claude executor. Needs a subscription token per account, `ACCOUNT_TOKEN_<id>` in `<data dir>/.env` (permissions 600).
 
 Run typecheck and tests before reporting a task as done. No linter is configured yet. CI (`.github/workflows/ci.yml`) runs the same two commands on every pull request into `dev` and `main`; a red check blocks the merge.
 
@@ -130,7 +130,7 @@ Run typecheck and tests before reporting a task as done. No linter is configured
 
 ## Real runs and secrets
 
-- A real run needs a data folder outside this repository (the user's is `~/forge-data`) with subscription tokens in `accounts/<id>.token`.
-- Never print, read into the conversation, copy or commit a token. Check a token file only by its permissions, length and type prefix.
+- A real run needs a data folder outside this repository (the user's is `~/forge-data`) with the keys in `.env` (template: `.env.example`).
+- Never print, read into the conversation, copy or commit a token. Never open the `.env` of a data folder; check a key only by its file's permissions, its length and type prefix.
 - A real run spends the user's subscription limit: keep trial epics small and say what a run will do before starting it.
 - Results of a run stay in the data folder; Forge never writes to the product's own repository.

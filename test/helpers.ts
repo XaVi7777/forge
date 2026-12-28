@@ -1,9 +1,10 @@
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openAccountPool } from "../src/accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, type Settings } from "../src/config.ts";
+import { openKeys } from "../src/env.ts";
 import { execOk } from "../src/exec.ts";
 import { openJournal } from "../src/journal.ts";
 import { createOrchestrator, type OrchestratorDeps } from "../src/orchestrator.ts";
@@ -67,21 +68,18 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   const epicBranch = `epic/${ids.epic}`;
 
   /**
-   * The account pool of the data folder with one token file per id, and a clock the test owns:
+   * The account pool of the data folder with one key per id, and a clock the test owns:
    * `sleepUntil` moves the clock to the moment instead of waiting and records it in `slept`.
    * Every `open()` reads the stored state again, as a new process does.
    */
   async function accounts(ids: string[]) {
     const dir = join(dataDir, "accounts");
-    await mkdir(dir, { recursive: true });
-    for (const id of ids) {
-      await writeFile(join(dir, `${id}.token`), `secret-of-${id}\n`);
-      await chmod(join(dir, `${id}.token`), 0o600);
-    }
+    await writeFile(join(dataDir, ".env"), ids.map((id) => `ACCOUNT_TOKEN_${id}=secret-of-${id}\n`).join(""), { mode: 0o600 });
+    const keys = openKeys(dataDir, {});
     let time = Date.now();
     const slept: Date[] = [];
     return {
-      open: () => openAccountPool({ dir, limitPauseMinutes: 60, now: () => new Date(time) }),
+      open: () => openAccountPool({ dir, keys, limitPauseMinutes: 60, now: () => new Date(time) }),
       now: () => new Date(time),
       slept,
       sleepUntil: async (at: Date) => {

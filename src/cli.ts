@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { openAccountPool } from "./accounts.ts";
+import { openAccountPool, type AccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
 import { loadProfile, loadRole, loadSettings } from "./config.ts";
 import { openKeys } from "./env.ts";
@@ -40,12 +40,16 @@ try {
 const settings = await loadSettings();
 const profile = await loadProfile(serviceDir);
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
+// The keys live in the data folder, which no container can see (design 12.1).
+const keys = openKeys(dataDir);
+let pool: AccountPool;
 let knowledge: Knowledge | undefined;
 try {
+  pool = openAccountPool({ dir: join(dataDir, "accounts"), keys, limitPauseMinutes: settings.accounts.limit_pause_minutes });
   if (profile.knowledge?.length) {
     knowledge = await openKnowledge({
       sources: profile.knowledge, dir: join(dataDir, "knowledge", values.epic), serviceDir, decision, log,
-      linear: () => linearClient(openKeys(dataDir)("LINEAR_API_KEY")),
+      linear: () => linearClient(keys.get("LINEAR_API_KEY")),
     });
     log(`product documents: ${knowledge.documents().length}`);
   }
@@ -55,8 +59,6 @@ try {
 }
 // Alone on the data folder, so whatever containers carry its label were left by a dead orchestrator.
 const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
-// The account tokens live in the data folder, which no container can see (design 12.1).
-const pool = openAccountPool({ dir: join(dataDir, "accounts"), limitPauseMinutes: settings.accounts.limit_pause_minutes });
 
 const journal = openJournal(join(dataDir, "forge.db"));
 const orchestrator = createOrchestrator({
@@ -85,6 +87,6 @@ if (summary.stopped === "knowledge_changed") {
   console.log("The product documents changed (see above). Run again with --knowledge accept to use the new versions, or --knowledge keep to finish this epic on the old ones");
 }
 for (const a of pool.accounts()) {
-  if (a.rejectedAt) console.log(`Account ${a.id}: token rejected, replace its token file`);
+  if (a.rejectedAt) console.log(`Account ${a.id}: token rejected, replace ACCOUNT_TOKEN_${a.id} in ${keys.path}`);
   else if (a.pausedUntil) console.log(`Account ${a.id}: limit, paused until ${a.pausedUntil}`);
 }

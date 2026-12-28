@@ -21,6 +21,7 @@ A human takes part at two points: approving the plan before the run and acceptin
 - [Where the results are](#where-the-results-are)
 - [Stopping, restarting and limits](#stopping-restarting-and-limits)
 - [Configuration](#configuration)
+- [Keys](#keys)
 - [Product documents](#product-documents)
 - [The sandbox](#the-sandbox)
 - [Known limitations](#known-limitations)
@@ -96,7 +97,7 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 |---|---|---|
 | Orchestrator | Drives the run: takes tickets, starts agents, runs gates, merges, recovers after a restart. Knows nothing about the AI provider or the product's stack | `src/orchestrator.ts` |
 | Provider adapter | The only place with provider-specific code. V1 runs Claude Code in headless mode | `src/adapter.ts`, `src/adapters/claude.ts` |
-| Account pool | Subscription accounts as token files. Pauses an account on a limit, excludes one with a rejected token | `src/accounts.ts` |
+| Account pool | Subscription accounts, one key each. Pauses an account on a limit, excludes one with a rejected token | `src/accounts.ts` |
 | Sandbox | One throwaway Docker container per agent call or check command, with a network allowlist | `src/sandbox.ts`, `docker/` |
 | Tracker | Tickets and dependencies in beads. Only the orchestrator writes to it | `src/tracker.ts` |
 | Workspace | Git: a clone per repository, a worktree and branch per ticket, the merge queue | `src/workspace.ts` |
@@ -136,9 +137,9 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 
 - Install Node.js 24, [Git for Windows](https://git-scm.com/download/win), `bd.exe` from the beads release zip, and Docker Desktop with the WSL 2 backend (Linux containers, the default).
 - Agents and checks still run in Linux containers, so a product's commands in `product.yaml` are Linux shell commands on every machine.
-- A token file needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
+- The key file `.env` needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
 - Verified on Windows 11 with Docker Desktop: the sandbox tests, and on 2026-12-25 a run with a real agent (the three-ticket example of this guide, every ticket closed on the first attempt). CI checks on Windows everything except the containers, which its Windows machines cannot run, so after changing the sandbox run `node --test test/sandbox.test.ts` on a Windows machine.
-- Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the token file is refused.
+- Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the key file is refused.
 
 ## Installation
 
@@ -162,26 +163,27 @@ The example builds a tiny Node.js library with three tickets. Paths are examples
 
 ### 1. Create a data folder and add an account
 
+All keys live in one file, `.env` in the data folder. Copy the template from the Forge repository; it says where to get every key:
+
 ```
-mkdir -p ~/forge-data/accounts
+mkdir -p ~/forge-data
+cp .env.example ~/forge-data/.env
+chmod 600 ~/forge-data/.env     # not needed on Windows
+claude setup-token              # prints a token that starts with sk-ant-oat01-
+```
+
+Run `claude setup-token` in an ordinary terminal window: it opens a browser to log in and then prints the token. Open `~/forge-data/.env` in an editor and put the whole token, as one line, after `ACCOUNT_TOKEN_claude=`.
+
+On Windows, in PowerShell:
+
+```
+mkdir $HOME\forge-data
+Copy-Item .env.example $HOME\forge-data\.env
 claude setup-token
+notepad $HOME\forge-data\.env
 ```
 
-Run `claude setup-token` in an ordinary terminal window: it opens a browser to log in and then prints a token that starts with `sk-ant-oat01-`. Save the whole token to a file and close its permissions:
-
-```
-pbpaste > ~/forge-data/accounts/claude.token   # after copying the token; on Linux paste it with an editor
-chmod 600 ~/forge-data/accounts/claude.token
-```
-
-On Windows, in PowerShell, after copying the token (no `chmod`):
-
-```
-mkdir $HOME\forge-data\accounts
-Get-Clipboard | Set-Content -NoNewline $HOME\forge-data\accounts\claude.token
-```
-
-Every `<id>.token` file in `accounts/` is one account; the file name is the account id in the journal. Forge refuses a token file that other users can read. Tokens never go to git, logs, prompts or reports.
+Every line `ACCOUNT_TOKEN_<id>=<token>` is one account; `<id>` is the account id in the journal (letters, digits and `_`). Forge refuses a key file that other users can read. A variable set in the environment wins over the file. Keys never go to git, logs, prompts or reports.
 
 ### 2. Prepare the code repository
 
@@ -350,9 +352,8 @@ Everything a run produces is in the data folder:
 ```
 ~/forge-data/
   accounts/
-    claude.token        one file per account, permissions 600
     state.json          which accounts are paused or rejected (no tokens inside)
-  .env                  keys of external services, permissions 600; needed only for Linear
+  .env                  all keys: account tokens and Linear, permissions 600
   knowledge/<epic id>/  the product documents this epic works from
   repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
   worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
@@ -400,7 +401,7 @@ A second orchestrator on the same data folder is refused with a clear message.
 
 **Subscription limits.** When an account hits its limit, its ticket goes back to the queue without losing an attempt and work goes on with the other accounts. When every account is paused, running tickets and the merge queue finish, and the run sleeps until the earliest limit reset and continues by itself. If the provider does not report the reset time, the account rests for `accounts.limit_pause_minutes` (60).
 
-**Rejected token.** An account whose token the provider refuses is taken out until its token file is replaced. The run stops only when work is left and every account's token is rejected; the last lines name the accounts.
+**Rejected token.** An account whose token the provider refuses is taken out until its token in `.env` is replaced; a running Forge notices that by itself. The run stops only when work is left and every account's token is rejected; the last lines name the accounts.
 
 ## Configuration
 
@@ -429,7 +430,34 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 **Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
 
-**More accounts.** Put more `<id>.token` files into `accounts/`. They are used in turn.
+**More accounts.** Add more lines `ACCOUNT_TOKEN_<id>=<token>` to `.env`. They are used in turn.
+
+## Keys
+
+All keys are lines `NAME=value` in one file, `.env` in your data folder (for example `~/forge-data/.env`), copied from `.env.example` as in the [quick start](#1-create-a-data-folder-and-add-an-account). Put the value right after `=`, without spaces or quotes, and save the file.
+
+| Line | What for | Needed |
+|---|---|---|
+| `ACCOUNT_TOKEN_<id>` | The Claude subscription agents run on; one line per account | Always, at least one |
+| `LINEAR_API_KEY` | Reading the [product documents](#product-documents) | Only if a source is in Linear |
+
+**Claude**
+
+1. Run `claude setup-token` in a terminal and log in in the browser.
+2. Copy the whole token, from `sk-ant-oat01-` to the end, as one line.
+3. Put it after `ACCOUNT_TOKEN_claude=`.
+
+**Linear**
+
+1. Open <https://linear.app/settings/account/security> in the browser. It is the page Settings > Account > Security & Access.
+2. Find the section **Personal API keys** and create a key.
+3. Name it, for example `Forge`, choose the permission **Read** and limit it to the product's team.
+4. Copy the key at once; it starts with `lin_api_`.
+5. Put it after `LINEAR_API_KEY=`.
+
+If you cannot create a key, a workspace admin has to allow it: Settings > Administration > API > Member API keys. If you have several workspaces, first switch to the one that holds the product.
+
+Never send a key to anyone or commit it. If one leaks, revoke it where you created it and make a new one.
 
 ## Product documents
 
@@ -454,13 +482,7 @@ knowledge:
 - A verifier that gets documents rejects a diff that contradicts them.
 - If a source cannot be read or gives no document, the first run of the epic does not start.
 
-**The Linear key.** It is needed only for sources in Linear.
-
-1. Copy `.env.example` to `.env` in your data folder, for example `~/forge-data/.env`, and `chmod 600` it (not needed on Windows).
-2. In Linear open Settings > Account > Security & Access > Personal API keys and create a key with the permission `Read`, limited to the product's team.
-3. Put it into the line `LINEAR_API_KEY=`.
-
-A `LINEAR_API_KEY` set in the environment wins over the file. The key never reaches a container.
+Sources in Linear need `LINEAR_API_KEY`: see [Keys](#keys).
 
 **When a document changes.** The first run of an epic saves a copy of the documents, and agents work from that copy. Forge compares it with the sources at the start and every `knowledge.check_minutes`. On a change, agents at work finish, nothing new starts, and the run ends with `Stopped (knowledge_changed)` and a list of what changed. Then run the same command again with one of:
 
@@ -500,10 +522,10 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 | Message or symptom | Cause and fix |
 |---|---|
 | `Sandbox image forge-agent:1 is not available` | Run `npm run agent-image`. Docker must be running |
-| `No accounts: put a token file <id>.token …` | Create `<data dir>/accounts/<id>.token` as in the quick start |
-| `Token file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
-| `Account <id>: token rejected, replace its token file` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
-| `LINEAR_API_KEY is not set …`, `Linear refused the key` | Put a valid key into `.env` of the data folder. See [Product documents](#product-documents) |
+| `No accounts: add a line ACCOUNT_TOKEN_<id>=<token> …` | Put the token into `.env` of the data folder as in the quick start. Files `accounts/<id>.token` of older versions are no longer read |
+| `Key file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
+| `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
+| `LINEAR_API_KEY is not set …`, `Linear refused the key` | Put a valid key into `.env` of the data folder. See [Keys](#keys) |
 | `No documents for the knowledge source …` | The ids or the title prefix in `product.yaml` match nothing, no document begins with `starts_with`, or the key has no access to the team |
 | `Stopped (knowledge_changed)` | The product documents changed. Run again with `--knowledge accept` or `--knowledge keep` |
 | `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |

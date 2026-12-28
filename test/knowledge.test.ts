@@ -137,14 +137,14 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
 
 test("a key comes from the environment or from .env of the data folder, and a missing one is explained", async () => {
   const dir = await mkdtemp(join(tmpdir(), "forge-env-"));
-  assert.throws(() => openKeys(dir, {})("LINEAR_API_KEY"), /LINEAR_API_KEY is not set: add a line .*\.env/);
+  assert.throws(() => openKeys(dir, {}).get("LINEAR_API_KEY"), /LINEAR_API_KEY is not set: add a line .*\.env/);
   await writeFile(join(dir, ".env"), "# mine\nLINEAR_API_KEY=from-file\nEMPTY=\n", { mode: 0o600 });
-  assert.equal(openKeys(dir, {})("LINEAR_API_KEY"), "from-file");
-  assert.equal(openKeys(dir, { LINEAR_API_KEY: "from-env" })("LINEAR_API_KEY"), "from-env");
-  assert.throws(() => openKeys(dir, {})("EMPTY"), /EMPTY is not set/);
+  assert.equal(openKeys(dir, {}).get("LINEAR_API_KEY"), "from-file");
+  assert.equal(openKeys(dir, { LINEAR_API_KEY: "from-env" }).get("LINEAR_API_KEY"), "from-env");
+  assert.throws(() => openKeys(dir, {}).get("EMPTY"), /EMPTY is not set/);
   if (process.platform === "win32") return; // no permission bits there
   await chmod(join(dir, ".env"), 0o644);
-  assert.throws(() => openKeys(dir, {}), /Key file .* must have permissions 600/);
+  assert.throws(() => openKeys(dir, {}).get("LINEAR_API_KEY"), /Key file .* must have permissions 600/);
 });
 
 test("a run gives agents the documents of their role and records the versions it worked from", async () => {

@@ -436,7 +436,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     if (running.size === 0 && knowledgeChanged) return "knowledge_changed";
     if (running.size === 0 && unserved) {
       if (unserved.status === "rejected") {
-        log(`the tokens of all accounts were rejected (${unserved.accounts.join(", ")}): a human must replace the token files`);
+        log(`the tokens of all accounts were rejected (${unserved.accounts.join(", ")}): a human must replace them`);
         return "accounts_rejected";
       }
       log(`all accounts are paused: waiting until ${unserved.until.toISOString()}`);

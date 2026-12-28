@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test as nodeTest } from "node:test";
@@ -25,16 +25,11 @@ async function tempDir(): Promise<string> {
   return mkdtemp(join(tmpdir(), "forge-sandbox-"));
 }
 
-/** An account with its own token file; the token is `<id>-token`. */
-async function account(id = "test", mode = 0o600): Promise<AccountHandle> {
-  const tokenFile = join(await tempDir(), `${id}.token`);
-  await writeFile(tokenFile, `${id}-token\n`);
-  await chmod(tokenFile, mode);
-  return { id, tokenFile };
-}
+/** An account whose token is `<id>-token`. */
+const account = (id = "test"): AccountHandle => ({ id, token: () => `${id}-token` });
 
 async function request(workdir: string, task: string, timeoutMs = 60_000) {
-  return { workdir, role: ROLE, task, modelTier: "standard" as const, model: "sonnet", account: await account(), timeoutMs, logPath: join(workdir, "..", `${Date.now()}.log`) };
+  return { workdir, role: ROLE, task, modelTier: "standard" as const, model: "sonnet", account: account(), timeoutMs, logPath: join(workdir, "..", `${Date.now()}.log`) };
 }
 
 /** Names of the proxy containers that serve exactly this allowlist. */
@@ -138,7 +133,7 @@ test("a timed out agent is reported as failed and its container is removed", asy
 
 test("each call gets the token of its own account and no other", async () => {
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
-  const [first, second] = [await account("first"), await account("second")];
+  const [first, second] = [account("first"), account("second")];
   const workdir = await tempDir();
   const viaFirst = await adapter.run({ ...(await request(workdir, "one")), account: first });
   const viaSecond = await adapter.run({ ...(await request(workdir, "two")), account: second });
@@ -175,14 +170,14 @@ test("an ordinary provider error is a failure, not a limit", async () => {
   assert.equal(result.limit, undefined);
 });
 
-test("a token file readable by others is refused and the agent does not start", { skip: NO_DOCKER || process.platform === "win32" }, async () => {
+test("an unusable token needs a human, and the agent does not start", async () => {
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
   const workdir = await tempDir();
-  const result = await adapter.run({ ...(await request(workdir, "do the ticket")), account: await account("open", 0o644) });
+  const broken = { id: "a", token: () => { throw new Error("must have permissions 600"); } };
+  const result = await adapter.run({ ...(await request(workdir, "do the ticket")), account: broken });
   assert.equal(result.status, "limit");
   assert.deepEqual(result.limit, { reason: "rejected" });
   assert.match(result.summary, /600/);
-  assert.doesNotMatch(result.summary, /open-token/);
   await assert.rejects(readFile(join(workdir, "made-by-agent.txt")));
 });
 

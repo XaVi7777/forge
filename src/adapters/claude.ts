@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { readToken } from "../accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../adapter.ts";
 import { KNOWLEDGE_DIR, type Sandbox } from "../sandbox.ts";
 
@@ -33,7 +32,7 @@ function resetsAt(events: any[]): string | undefined {
 
 /**
  * Runs Claude Code in headless mode inside the sandbox, on a subscription.
- * An account's file holds the token from `claude setup-token`. It is the only
+ * An account's token comes from `claude setup-token`. It is the only
  * credential the agent gets, so an API key on the host can never override the
  * subscription (FR-17), and it reaches only the container of its own call (design 12.1).
  */
@@ -43,9 +42,9 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const base = { model: req.model, logPath: req.logPath };
       let token: string;
       try {
-        token = readToken(req.account);
+        token = req.account.token();
       } catch (e) {
-        // An unusable token file needs a human, like a token the provider refuses.
+        // An unusable key file needs a human, like a token the provider refuses.
         return { ...base, status: "limit", limit: { reason: "rejected" }, summary: (e as Error).message, usage: { durationS: 0 } };
       }
       const tools = [...new Set(req.role.tools.flatMap((t) => TOOLS[t] ?? []))];
