@@ -127,7 +127,7 @@ These repositories and folders take part in a run:
 | Docker | 29 was used | Agents and checks run in containers |
 | Claude Code (`claude`) | 2.1.35x | Only to create a subscription token; agents use the copy inside the image |
 | A Claude subscription | | Agents run on subscriptions, not API keys |
-| Internet | | The agent reaches the npm registry, GitHub and the Anthropic API |
+| Internet | | The agent reaches the npm registry, Prisma engines, GitHub and the Anthropic API |
 
 Docker memory: every container is capped at 4 GB and four tickets run at once by default, so give Docker 16 GB or lower `limits.parallel`.
 
@@ -139,6 +139,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 - Agents and checks still run in Linux containers, so a product's commands in `product.yaml` are Linux shell commands on every machine.
 - The key file `.env` needs no `chmod`: Windows has no permission bits, and Forge does not check them there. Keep the data folder inside your user folder, which other users cannot read.
 - Verified on Windows 11 with Docker Desktop: the sandbox tests, and on 2026-12-25 a run with a real agent (the three-ticket example of this guide, every ticket closed on the first attempt). CI checks on Windows everything except the containers, which its Windows machines cannot run, so after changing the sandbox run `node --test test/sandbox.test.ts` on a Windows machine.
+- For a product with many dependencies run Forge under WSL 2: a container writes small files to a Windows folder about 100 times slower. In a monorepo with 541 packages `pnpm install` did not finish in 400 seconds from a Windows folder and took 177 seconds from the Linux file system of WSL (2026-12-28).
 - Under WSL 2 Forge behaves as on Linux. Keep the data folder in the Linux file system (for example `~/forge-data`), not under `/mnt/c`: permissions do not hold there and the key file is refused.
 
 ## Installation
@@ -421,14 +422,14 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
 | `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
-| `sandbox.network.allow` | npm registry, GitHub, Anthropic API | The only hosts a container can reach |
+| `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
 | `ticket_gate` | install, build, typecheck, lint, test | Gate steps in order, each with the reason code of its failure |
 
 **Roles** are data in `roles/`. A role file has a goal, a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
 
 **Allowing another host.** Add its exact name to `sandbox.network.allow`, for example a private package registry. Only https on port 443 and http on port 80 are served.
 
-**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
+**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, pnpm, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
 
 **More accounts.** Add more lines `ACCOUNT_TOKEN_<id>=<token>` to `.env`. They are used in turn.
 
