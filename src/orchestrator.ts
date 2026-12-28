@@ -6,6 +6,7 @@ import type { AccountHandle, AgentResult, ProviderAdapter } from "./adapter.ts";
 import type { Profile, RepoProfile, RoleSpec, Settings } from "./config.ts";
 import { ticketGate } from "./gate.ts";
 import type { Journal } from "./journal.ts";
+import type { Knowledge } from "./knowledge.ts";
 import type { Sandbox } from "./sandbox.ts";
 import type { Ticket, Tracker } from "./tracker.ts";
 import { DIFF_FILE, parseVerdict, verifierTask } from "./verifier.ts";
@@ -26,6 +27,8 @@ export interface OrchestratorDeps {
   role: RoleSpec;
   /** The verifier role. */
   verifier: RoleSpec;
+  /** The product documents agents work from (FR-72), if the profile names any. */
+  knowledge?: Knowledge;
   dataDir: string;
   epicId: string;
   runId: string;
@@ -43,28 +46,32 @@ const MAX_TIMER_MS = 2 ** 31 - 1; // a longer timer fires at once
  * What a step ended with. `idle`: nothing is running and nothing can be started. `waiting`: the only
  * work left is held by a lease that has not run out yet. `paused`: the step waited until an account
  * was back from its limit. `accounts_rejected`: work is left, but the token of every account is
- * rejected. The rest is what happened to one ticket; `queued` means the verifier accepted it and it
- * entered the merge queue, `limit` that it went back to wait for an account.
+ * rejected. `knowledge_changed`: the product documents changed and a human must decide. The rest is what happened to one ticket; `queued` means the verifier accepted it and it
+ * entered the merge queue, `limit` that it went back to wait for an account, `in_review` that its review
+ * was not started because the product documents changed.
  */
 export type StepOutcome =
-  | "idle" | "waiting" | "paused" | "accounts_rejected"
-  | "limit" | "queued" | "closed" | "returned" | "blocked" | "released" | "unverified";
+  | "idle" | "waiting" | "paused" | "accounts_rejected" | "knowledge_changed"
+  | "limit" | "in_review" | "queued" | "closed" | "returned" | "blocked" | "released" | "unverified";
 
 export interface RunSummary {
   closed: number;
   blocked: number;
-  /** Why the run stopped: nothing left to take, or work is left and a human must replace the account tokens. */
-  stopped: "idle" | "accounts_rejected";
+  /**
+   * Why the run stopped: nothing left to take, or a human is needed: to replace the account tokens, or
+   * to decide whether changed product documents apply to the epic (FR-8).
+   */
+  stopped: "idle" | "accounts_rejected" | "knowledge_changed";
 }
 
 /**
- * The outer loop of a run (FR-1). Several tickets at a time go through the executor, the ticket gate
- * and the verifier; accepted tickets reach the epic branch through the merge queue, one at a time
+ * The outer loop of a run (FR-1). Several tickets at a time go through the executor and, if the settings
+ * ask for it, the ticket gate and the verifier; then they reach the epic branch through the merge queue, one at a time
  * per repository (FR-19). All state lives in the tracker, git and the journal, so a new process
  * continues where the old one stopped (FR-2, FR-3).
  */
 export function createOrchestrator(deps: OrchestratorDeps) {
-  const { tracker, journal, adapter, pool, sandbox, workspace, profile, settings, role, verifier, dataDir, epicId, runId } = deps;
+  const { tracker, journal, adapter, pool, sandbox, workspace, profile, settings, role, verifier, knowledge, dataDir, epicId, runId } = deps;
   const log = deps.log ?? (() => {});
   const sleepUntil = deps.sleepUntil ?? (async (at) => void (await sleep(Math.min(at.getTime() - Date.now(), MAX_TIMER_MS))));
   const timeoutMs = (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000;
@@ -75,6 +82,20 @@ export function createOrchestrator(deps: OrchestratorDeps) {
    */
   const running = new Map<string, { merging?: string; done: Promise<{ id: string; outcome: StepOutcome }> }>();
   let setup: Promise<void> | undefined;
+  /** The product documents changed: nothing new starts until a human decides (FR-8). */
+  let knowledgeChanged = false;
+
+  async function checkKnowledge(): Promise<void> {
+    if (!knowledge || knowledgeChanged) return;
+    try {
+      const changes = await knowledge.changes();
+      if (changes.length === 0) return;
+      knowledgeChanged = true;
+      log(`the product documents changed, no new work is started: ${changes.join("; ")}`);
+    } catch (e) {
+      log(`could not check the product documents, going on with the saved ones: ${(e as Error).message}`);
+    }
+  }
 
   function repoOf(ticket: Ticket): RepoProfile {
     const label = ticket.labels.find((l) => l.startsWith("repo:"))?.slice("repo:".length);
@@ -83,10 +104,25 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     return repo;
   }
 
+  /** The product documents a ticket names, as labels `doc:<name>` (design 11.4). */
+  const documentsOf = (ticket: Ticket) => ticket.labels.filter((l) => l.startsWith("doc:")).map((l) => l.slice("doc:".length));
+
+  /** A ticket that names a document agents cannot get is a mistake to fix before an agent works without it. */
+  async function checkTicketDocuments(): Promise<void> {
+    const mistakes = (await tracker.list(epicId)).flatMap((t) => {
+      const names = documentsOf(t);
+      const missing = knowledge ? knowledge.missing(names) : names;
+      return missing.length > 0 ? [`Ticket ${t.id}: no document ${missing.join(", ")} (label doc:<name>)`] : [];
+    });
+    if (mistakes.length > 0) throw new Error(mistakes.join("\n"));
+  }
+
   async function task(ticket: Ticket): Promise<string> {
     const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
     if (ticket.description) parts.push("", ticket.description);
     if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
+    const documents = knowledge?.note(role.id, documentsOf(ticket));
+    if (documents) parts.push("", documents);
     const reason = ticket.metadata.last_reason;
     if (reason) {
       parts.push("", `The previous attempt was returned with the reason code ${reason}.`);
@@ -144,11 +180,12 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const result = await adapter.run({
       workdir,
       role: verifier,
-      task: verifierTask(verifier, ticket),
+      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket))),
       modelTier: verifier.model_tier,
       model: settings.models[verifier.model_tier],
       account,
       timeoutMs,
+      knowledge: knowledge?.dirFor(verifier.id),
       logPath: join(dataDir, "logs", `${id}-${started.getTime()}-verifier.log`),
     });
     pool.report(account, result);
@@ -244,18 +281,25 @@ export function createOrchestrator(deps: OrchestratorDeps) {
    */
   async function execute(ticket: Ticket, account: AccountHandle): Promise<StepOutcome> {
     const id = ticket.id;
-    const beat = setInterval(() => void tracker.heartbeat(id).catch(() => {}), settings.lease.heartbeat_seconds * 1000);
+    // One refresh at a time: when the tracker is slow, more of them would only wait for each other.
+    let beating = false;
+    const beat = setInterval(() => {
+      if (beating) return;
+      beating = true;
+      void tracker.heartbeat(id).catch(() => {}).finally(() => (beating = false));
+    }, settings.lease.heartbeat_seconds * 1000);
     try {
       const outcome = await attemptTicket(ticket, account);
       if (outcome !== "in_review") return outcome;
     } finally {
       clearInterval(beat);
     }
+    if (knowledgeChanged) return "in_review";
     const next = pool.acquire();
     return verify(id, next.status === "ok" ? next.account : undefined);
   }
 
-  async function attemptTicket(ticket: Ticket, account: AccountHandle): Promise<StepOutcome | "in_review"> {
+  async function attemptTicket(ticket: Ticket, account: AccountHandle): Promise<StepOutcome> {
     const id = ticket.id;
     const repo = repoOf(ticket);
     const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
@@ -271,6 +315,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
       model: settings.models[role.model_tier],
       account,
       timeoutMs,
+      knowledge: knowledge?.dirFor(role.id),
       logPath: join(dataDir, "logs", `${id}-${started.getTime()}.log`),
     });
     pool.report(account, result);
@@ -316,6 +361,13 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     await workspace.commit(repo, id, `${id}: ${ticket.title}`);
     if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
 
+    // The report is kept for the closing note; the verifier never sees it.
+    await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
+    if (!settings.tickets.review) {
+      await tracker.setStatus(id, "merge_queue");
+      return "queued";
+    }
+
     const gate = await ticketGate(
       sandbox, workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}.log`), timeoutMs,
     );
@@ -325,8 +377,6 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     });
     if (gate.verdict === "fail") return sendBack(ticket, attempt, gate.reasonCode!, gate.evidencePath);
 
-    // The executor's report is kept for the closing note; the verifier never sees it.
-    await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
     await tracker.setStatus(id, "in_review");
     return "in_review";
   }
@@ -401,10 +451,11 @@ export function createOrchestrator(deps: OrchestratorDeps) {
    */
   async function step(): Promise<StepOutcome> {
     await (setup ??= tracker.setup());
-    const { lease: waiting, unserved } = await schedule();
+    const { lease: waiting, unserved } = knowledgeChanged ? { lease: false } : await schedule();
+    if (running.size === 0 && knowledgeChanged) return "knowledge_changed";
     if (running.size === 0 && unserved) {
       if (unserved.status === "rejected") {
-        log(`the tokens of all accounts were rejected (${unserved.accounts.join(", ")}): a human must replace the token files`);
+        log(`the tokens of all accounts were rejected (${unserved.accounts.join(", ")}): a human must replace them`);
         return "accounts_rejected";
       }
       log(`all accounts are paused: waiting until ${unserved.until.toISOString()}`);
@@ -427,19 +478,32 @@ export function createOrchestrator(deps: OrchestratorDeps) {
   }
 
   /**
-   * Works until nothing is left to do, through the pauses of the account pool. The only other end:
-   * work is left and the token of every account is rejected.
+   * Works until nothing is left to do, through the pauses of the account pool. The other ends need a
+   * human: the token of every account is rejected, or the product documents changed.
    */
   async function run(): Promise<RunSummary> {
     const summary: RunSummary = { closed: 0, blocked: 0, stopped: "idle" };
-    for (;;) {
-      const outcome = await step();
-      if (outcome === "closed") summary.closed++;
-      if (outcome === "blocked") summary.blocked++;
-      if (outcome === "idle" || outcome === "accounts_rejected") {
-        summary.stopped = outcome;
-        return summary;
+    const at = new Date().toISOString();
+    for (const d of knowledge?.documents() ?? []) {
+      journal.knowledgeDocument({
+        run_id: runId, source_id: d.source, document_id: d.id, title: d.title, updated_at: d.updated_at, sha256: d.sha256, at,
+      });
+    }
+    await checkKnowledge();
+    if (!knowledgeChanged) await checkTicketDocuments(); // the change may be the very document a ticket names
+    const checks = knowledge && setInterval(() => void checkKnowledge(), settings.knowledge.check_minutes * 60_000);
+    try {
+      for (;;) {
+        const outcome = await step();
+        if (outcome === "closed") summary.closed++;
+        if (outcome === "blocked") summary.blocked++;
+        if (outcome === "idle" || outcome === "accounts_rejected" || outcome === "knowledge_changed") {
+          summary.stopped = outcome;
+          return summary;
+        }
       }
+    } finally {
+      clearInterval(checks);
     }
   }
 

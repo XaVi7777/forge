@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { execOk } from "../src/exec.ts";
+import { deliver, githubRepo } from "../src/github.ts";
+
+test("a GitHub repository is recognised in every form of its URL", () => {
+  for (const url of ["https://github.com/o/r.js.git", "https://github.com/o/r.js", "git@github.com:o/r.js.git", "ssh://git@github.com/o/r.js"]) assert.equal(githubRepo(url), "o/r.js");
+  for (const url of ["/mnt/c/code", "https://gitlab.com/o/r.git", "https://github.com.evil.io/o/r"]) assert.equal(githubRepo(url), undefined);
+});
+
+/** Clones with an epic branch, a folder that stands for github.com, and a GitHub API the test edits. */
+async function github(ids: string[], branch = "dev") {
+  const root = await mkdtemp(join(tmpdir(), "forge-github-"));
+  const git = (cwd: string, ...args: string[]) => execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd });
+  const remote = join(root, "o", "r.git");
+  await execOk("git", ["init", "-q", "--bare", "-b", branch, remote]);
+  const fake = join(root, "gitconfig");
+  await writeFile(fake, `[url "${root.replaceAll("\\", "/")}/"]\n  insteadOf = https://github.com/\n`);
+  for (const id of ids) {
+    const clone = join(root, "data", "repos", id);
+    await execOk("git", ["clone", "-q", remote, clone]);
+    await git(clone, "checkout", "-q", "-B", branch);
+    await git(clone, "commit", "-q", "--allow-empty", "-m", "init");
+    if (id === "app") await git(clone, "push", "-q", "origin", branch);
+    await git(clone, "update-ref", `refs/remotes/origin/${branch}`, branch);
+    await git(clone, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`);
+    await git(clone, "checkout", "-q", "-b", "epic/x");
+    if (id !== "untouched") await git(clone, "commit", "-q", "--allow-empty", "-m", "work");
+  }
+  const hub = { pulls: [] as any[], runs: [] as any[], behind: 0, merges: [] as any[], auth: new Set<string | undefined>() };
+  const server = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    hub.auth.add(req.headers.authorization);
+    const path = req.url!.replace("/repos/o/r", "");
+    const answer = (): unknown => {
+      if (path.startsWith("/actions/runs")) return { workflow_runs: hub.runs };
+      if (path.startsWith("/compare/")) return { behind_by: hub.behind };
+      if (path.endsWith("/merge")) {
+        hub.merges.push(JSON.parse(text));
+        Object.assign(hub.pulls[0], { state: "closed", merged_at: "now", head: { sha: JSON.parse(text).sha } });
+        return { merged: true };
+      }
+      if (path === "") return { default_branch: branch };
+      if (req.method === "GET") return hub.pulls;
+      const { base, ...rest } = JSON.parse(text);
+      hub.pulls.push({ ...rest, base: { ref: base }, number: 1, state: "open", merged_at: null, created_at: new Date().toISOString(), html_url: "https://github.com/o/r/pull/1", head: { sha: "" } });
+      return hub.pulls[0];
+    };
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(answer()));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  process.env.GIT_CONFIG_GLOBAL = fake;
+  return {
+    hub, remote,
+    go: () => deliver({
+      dataDir: join(root, "data"), branch: "epic/x", title: "T", body: "B", token: () => "secret",
+      repos: ids.map((id) => ({ id, url: id === "app" ? "git@github.com:o/r.git" : `/${id}`, commands: {} })),
+    }, `http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    close: () => {
+      delete process.env.GIT_CONFIG_GLOBAL;
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
+test("a checked epic is merged into dev through a pull request once its workflows are green, and only once", async () => {
+  const g = await github(["app"]);
+  try {
+    g.hub.runs = [{ name: "ci", status: "in_progress", conclusion: null }];
+    await assert.rejects(g.go(), /workflows .* not finished/);
+    g.hub.runs = [{ name: "ci", status: "completed", conclusion: "success" }];
+    g.hub.behind = 1;
+    await assert.rejects(g.go(), /dev has changed/);
+    assert.equal(g.hub.merges.length, 0);
+    g.hub.behind = 0;
+    const done = { lines: ["app: https://github.com/o/r/pull/1, merged into `dev`"], merged: true };
+    assert.deepEqual(await g.go(), done);
+    assert.deepEqual(await g.go(), done, "a restart after the merge");
+    assert.equal(g.hub.pulls.length, 1);
+    const commit = (await execOk("git", ["rev-parse", "epic/x"], { cwd: g.remote })).trim();
+    assert.deepEqual(g.hub.merges, [{ sha: commit, merge_method: "merge" }], "exactly the commit that was checked");
+    assert.deepEqual([...g.hub.auth], ["Bearer secret"]);
+  } finally {
+    g.close();
+  }
+});
+
+test("red workflows, a repository without dev and a local one leave the merge to a human", async () => {
+  const red = await github(["app"]);
+  try {
+    red.hub.runs = [{ name: "ci", status: "completed", conclusion: "failure" }];
+    const r = await red.go();
+    assert.equal(r.merged, false);
+    assert.match(r.lines[0]!, /not merged, its workflows failed: ci/);
+    assert.equal(red.hub.merges.length, 0);
+  } finally {
+    red.close();
+  }
+  const main = await github(["app", "local", "untouched"], "main");
+  try {
+    const r = await main.go();
+    assert.equal(r.merged, false);
+    assert.equal(r.lines[0], "app: https://github.com/o/r/pull/1 into `main`");
+    assert.match(r.lines[1]!, /^local: branch `epic\/x` in /);
+    assert.equal(r.lines.length, 2);
+    assert.equal(main.hub.merges.length, 0);
+  } finally {
+    main.close();
+  }
+});

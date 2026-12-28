@@ -1,9 +1,11 @@
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openAccountPool } from "../src/accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, type Settings } from "../src/config.ts";
+import { completeEpic } from "../src/epic.ts";
+import { openKeys } from "../src/env.ts";
 import { execOk } from "../src/exec.ts";
 import { openJournal } from "../src/journal.ts";
 import { createOrchestrator, type OrchestratorDeps } from "../src/orchestrator.ts";
@@ -15,7 +17,7 @@ import { gitWorkspace } from "../src/workspace.ts";
 export interface PlanTicket {
   key: string;
   title: string;
-  blockedBy?: string[];
+  blockedBy?: string[]; labels?: string[];
   acceptance?: string;
 }
 
@@ -51,7 +53,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   const plan = {
     nodes: [
       { key: "epic", title: "Epic", type: "epic" },
-      ...tickets.map((t) => ({ key: t.key, title: t.title, type: "task", parent_key: "epic", labels: ["repo:app"] })),
+      ...tickets.map((t) => ({ key: t.key, title: t.title, type: "task", parent_key: "epic", labels: ["repo:app", ...(t.labels ?? [])] })),
     ],
     edges: tickets.flatMap((t) => (t.blockedBy ?? []).map((b) => ({ from_key: t.key, to_key: b, type: "blocks" }))),
   };
@@ -67,21 +69,18 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   const epicBranch = `epic/${ids.epic}`;
 
   /**
-   * The account pool of the data folder with one token file per id, and a clock the test owns:
+   * The account pool of the data folder with one key per id, and a clock the test owns:
    * `sleepUntil` moves the clock to the moment instead of waiting and records it in `slept`.
    * Every `open()` reads the stored state again, as a new process does.
    */
   async function accounts(ids: string[]) {
     const dir = join(dataDir, "accounts");
-    await mkdir(dir, { recursive: true });
-    for (const id of ids) {
-      await writeFile(join(dir, `${id}.token`), `secret-of-${id}\n`);
-      await chmod(join(dir, `${id}.token`), 0o600);
-    }
+    await writeFile(join(dataDir, ".env"), ids.map((id) => `ACCOUNT_TOKEN_${id}=secret-of-${id}\n`).join(""), { mode: 0o600 });
+    const keys = openKeys(dataDir, {});
     let time = Date.now();
     const slept: Date[] = [];
     return {
-      open: () => openAccountPool({ dir, limitPauseMinutes: 60, now: () => new Date(time) }),
+      open: () => openAccountPool({ dir, keys, limitPauseMinutes: 60, now: () => new Date(time) }),
       now: () => new Date(time),
       slept,
       sleepUntil: async (at: Date) => {
@@ -97,7 +96,10 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
     adapter: ProviderAdapter,
     limits: Partial<Settings["limits"]> = {},
     lease: Partial<Settings["lease"]> = {},
-    waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil">> = {},
+    waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil" | "knowledge">> = {},
+    check: Partial<Settings["knowledge"]> = {},
+    epicId = ids.epic!,
+    review = true,
   ) {
     const settings = await loadSettings();
     return createOrchestrator({
@@ -109,14 +111,27 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       journal,
       adapter,
       sandbox: hostSandbox(),
-      workspace: gitWorkspace(dataDir, epicBranch),
+      workspace: gitWorkspace(dataDir, `epic/${epicId}`),
       profile: await loadProfile(service),
-      settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease } },
+      settings: { ...settings, tickets: { review }, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,
-      epicId: ids.epic!,
+      epicId,
       runId: "test-run",
+    });
+  }
+
+  /** The whole way of an epic with the default settings: tickets without a review, then gate 8. */
+  async function complete(adapter: ProviderAdapter, limits: Partial<Settings["limits"]> = {}, epicId = ids.epic!) {
+    const settings = await loadSettings();
+    const pool = single.open();
+    return completeEpic({
+      tracker, journal, adapter, pool, dataDir, epicId, runId: "test-run", sandbox: hostSandbox(),
+      workspace: gitWorkspace(dataDir, `epic/${epicId}`), profile: await loadProfile(service),
+      settings: { ...settings, limits: { ...settings.limits, ...limits } },
+      reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
+      runTickets: (await orchestrator(adapter, limits, {}, { pool }, {}, epicId, false)).run,
     });
   }
 
@@ -126,7 +141,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   /** Runs bd on the tracker's database, for what the tracker interface does not show. */
   const bd = (...args: string[]) => execOk("bd", ["-C", service, ...args], { env: BD_ENV });
 
-  return { ids, tracker, journal, orchestrator, accounts, git, bd, epicBranch, dataDir };
+  return { ids, tracker, journal, orchestrator, complete, code, accounts, git, bd, epicBranch, dataDir, service };
 }
 
 /** The verifier verdict (design 11.3) as an agent result. */
@@ -150,15 +165,23 @@ type Act = (req: AgentRequest, call: number) => Promise<Partial<AgentResult> | v
 export function fakeAdapter(
   act: Act,
   verify: Act = async () => {},
-): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[]; diffs: string[] } {
+  review: Act = async () => {},
+): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[]; diffs: string[]; epicReviews: AgentRequest[] } {
   const requests: AgentRequest[] = [];
   const reviews: AgentRequest[] = [];
   const diffs: string[] = [];
+  const epicReviews: AgentRequest[] = [];
   return {
     requests,
     reviews,
     diffs,
+    epicReviews,
     async run(req) {
+      if (["epic-verifier", "security-reviewer"].includes(req.role.id)) {
+        const call = epicReviews.push(req);
+        const none = { resultJson: { summary: "", findings: [] } };
+        return { status: "done", summary: "done", model: "fake", usage: { durationS: 1 }, logPath: req.logPath, ...none, ...(await review(req, call)) };
+      }
       const isVerifier = req.role.id === "verifier";
       const calls = isVerifier ? reviews : requests;
       const call = calls.push(req);

@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { execOk } from "../src/exec.ts";
+import { DIFF_FILE } from "../src/verifier.ts";
+import { answer, fakeAdapter, fixture } from "./helpers.ts";
+
+const finding = (title: string, blocking: boolean) => ({ title, blocking, file: "answer.txt", description: `Because ${title}`, acceptance: ["it is fixed"] });
+const found = (...findings: object[]) => ({ resultJson: { summary: "s", findings } });
+
+test("tickets go straight to the merge queue; what the reviewers find becomes tickets until the epic is clean", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer", acceptance: "answer.txt says ok" }]);
+  const diffs: string[] = [];
+  const agent = fakeAdapter(
+    async (req, call) => answer(req, `ok ${call}`),
+    undefined,
+    async (req, call) => {
+      diffs.push(await readFile(join(req.workdir, DIFF_FILE), "utf8"));
+      if (call > 2) return found(finding("Nicer text", false));
+      return req.role.id === "security-reviewer" ? found(finding("Close the hole", true), finding("Old remark", false)) : found();
+    },
+  );
+  const summary = await fx.complete(agent);
+  assert.deepEqual(summary, { closed: 2, blocked: 0, stopped: "idle", accepted: true, remarks: ["Nicer text (answer.txt)"] });
+  assert.equal(agent.reviews.length, 0, "no verifier per ticket");
+  assert.deepEqual(agent.epicReviews.map((r) => r.role.id).sort(), ["epic-verifier", "epic-verifier", "security-reviewer", "security-reviewer"]);
+  assert.match(agent.epicReviews[0]!.task, /Ticket: Answer[\s\S]*answer\.txt says ok/);
+  assert.match(diffs[0]!, /\+ok 1/);
+  assert.match(agent.requests[1]!.task, /Close the hole[\s\S]*Because Close the hole[\s\S]*it is fixed/);
+  assert.deepEqual(fx.journal.gateResults(fx.ids.a!).map((g) => g.gate), [7], "one run of the ticket gate");
+  assert.deepEqual(fx.journal.gateResults(fx.ids.epic!).map((g) => `${g.gate} ${g.verdict}`).sort(), ["8 fail", ...Array(5).fill("8 pass")]);
+
+  const again = await fx.complete(agent);
+  assert.equal(again.accepted, true);
+  assert.deepEqual(again.remarks, summary.remarks, "remarks survive a restart");
+  assert.equal(agent.epicReviews.length, 4, "a checked commit is not checked again");
+});
+
+test("when the rounds are used up the findings wait for a human as blocked tickets", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const agent = fakeAdapter(async (req, call) => answer(req, `ok ${call}`), undefined, async (req) =>
+    req.role.id === "epic-verifier" ? found(finding("Never right", true)) : found());
+  const summary = await fx.complete(agent, { epic_rounds: 2 });
+  assert.equal(summary.accepted, false);
+  assert.equal(summary.blocked, 1);
+  const left = await fx.tracker.list(fx.ids.epic!);
+  assert.deepEqual(left.map((t) => [t.title, t.status, t.metadata.last_reason]), [["Never right", "blocked", "CRITERIA_NOT_MET"]]);
+  assert.equal(agent.requests.length, 2);
+});
+
+test("a red check of the whole epic is fixed before the review, and a change of dev is checked again", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const lint = "test ! -f broken.txt";
+  await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt", lint: "${lint}" }\n`);
+  const agent = fakeAdapter(async (req, call) => {
+    if (call === 1) return answer(req, "ok"), writeFile(join(req.workdir, "broken.txt"), "");
+    await execOk("git", ["rm", "-q", "-f", "broken.txt"], { cwd: req.workdir });
+  });
+  assert.equal((await fx.complete(agent)).accepted, true);
+  assert.match(agent.requests[1]!.task, /Make the checks of the epic branch green: LINT[\s\S]*test ! -f broken\.txt/);
+  assert.equal(agent.epicReviews.length, 2, "nothing is reviewed while the checks are red");
+
+  await writeFile(join(fx.code, "other.txt"), "by a human\n");
+  await execOk("git", ["add", "-A"], { cwd: fx.code });
+  await execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "human"], { cwd: fx.code });
+  assert.equal((await fx.complete(agent)).accepted, true);
+  assert.equal(agent.epicReviews.length, 4);
+  assert.ok(existsSync(join(agent.epicReviews[3]!.workdir, "other.txt")), "the check sees dev as it is now");
+  assert.equal(existsSync(join(agent.epicReviews[3]!.workdir, DIFF_FILE)), false);
+});
+
+test("findings about one file become one ticket, so that agents do not fix the same thing side by side", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const agent = fakeAdapter(async (req, call) => answer(req, `ok ${call}`), undefined, async (req, call) => {
+    if (call > 2) return found();
+    return req.role.id === "security-reviewer"
+      ? found(finding("Guessable link", true), { ...finding("No docs", true), file: "docs.md" })
+      : found(finding("Weak token", true));
+  });
+  assert.equal((await fx.complete(agent)).accepted, true);
+  const added = (await fx.tracker.all(fx.ids.epic!)).filter((t) => t.id !== fx.ids.a);
+  assert.equal(added.length, 2);
+  const both = added.find((t) => t.description.includes("File: answer.txt"))!;
+  assert.match(both.description, /Weak token[\s\S]*Because Weak token/);
+  assert.match(both.description, /Guessable link[\s\S]*Because Guessable link/);
+  assert.equal(both.acceptance, "- it is fixed", "the same criterion once");
+});

@@ -29,12 +29,25 @@ export interface GateResult {
   at: string;
 }
 
+/** A document of the knowledge base a run worked from (design 9.1). */
+export interface KnowledgeRecord {
+  run_id: string;
+  source_id: string;
+  document_id: string;
+  title: string;
+  updated_at: string | null;
+  sha256: string;
+  at: string;
+}
+
 /** The event journal (design section 10). Written by the orchestrator only (FR-64). */
 export interface Journal {
   agentCall(row: AgentCall): void;
   gateResult(row: GateResult): void;
+  knowledgeDocument(row: KnowledgeRecord): void;
   agentCalls(ticketId: string): AgentCall[];
   gateResults(ticketId: string): GateResult[];
+  knowledgeDocuments(runId: string): KnowledgeRecord[];
   /** Cost of a ticket over all its attempts. */
   ticketTotals(ticketId: string): { tokens: number; api_price_usd: number; calls: number };
   close(): void;
@@ -63,6 +76,10 @@ CREATE TABLE IF NOT EXISTS agent_calls (
 CREATE TABLE IF NOT EXISTS gate_results (
   id INTEGER PRIMARY KEY, run_id TEXT, ticket_id TEXT, gate INTEGER,
   verdict TEXT, reason_code TEXT, evidence_path TEXT, at TEXT
+);
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+  run_id TEXT, source_id TEXT, document_id TEXT, title TEXT,
+  updated_at TEXT, sha256 TEXT, at TEXT
 );`;
 
 function insert(db: DatabaseSync, table: string, row: object): void {
@@ -78,10 +95,13 @@ export function openJournal(path: string): Journal {
   return {
     agentCall: (row) => insert(db, "agent_calls", row),
     gateResult: (row) => insert(db, "gate_results", row),
+    knowledgeDocument: (row) => insert(db, "knowledge_documents", row),
     agentCalls: (ticketId) =>
       db.prepare("SELECT * FROM agent_calls WHERE ticket_id = ? ORDER BY id").all(ticketId) as unknown as AgentCall[],
     gateResults: (ticketId) =>
       db.prepare("SELECT * FROM gate_results WHERE ticket_id = ? ORDER BY id").all(ticketId) as unknown as GateResult[],
+    knowledgeDocuments: (runId) =>
+      db.prepare("SELECT * FROM knowledge_documents WHERE run_id = ? ORDER BY rowid").all(runId) as unknown as KnowledgeRecord[],
     ticketTotals: (ticketId) =>
       db
         .prepare(

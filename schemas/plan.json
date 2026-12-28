@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "tickets", "questions", "assumptions", "out_of_scope"],
+  "properties": {
+    "summary": { "type": "string", "description": "What will work when the tickets are closed, in one or two sentences" },
+    "tickets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "title", "repo", "area", "depends_on", "documents", "description", "acceptance"],
+        "properties": {
+          "key": { "type": "string", "description": "A short name of the ticket, used in depends_on" },
+          "title": { "type": "string", "description": "Imperative; becomes the subject of the commit" },
+          "repo": { "type": "string", "description": "The id of its repository" },
+          "area": { "enum": ["frontend", "backend", "database", "infra"] },
+          "depends_on": { "type": "array", "items": { "type": "string" } },
+          "documents": { "type": "array", "items": { "type": "string" } },
+          "description": { "type": "string" },
+          "acceptance": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "blocking", "to", "area", "title"],
+        "properties": {
+          "text": { "type": "string" },
+          "blocking": { "type": "boolean" },
+          "to": { "enum": ["team", "customer"], "description": "Who has to answer" },
+          "area": { "type": ["string", "null"], "description": "One of the areas of questions, or null if none fits" },
+          "title": { "type": ["string", "null"], "description": "For a question to the customer: the title of its issue" }
+        }
+      }
+    },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "out_of_scope": { "type": "array", "items": { "type": "string" } }
+  }
+}

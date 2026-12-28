@@ -31,6 +31,12 @@ export interface Workspace {
   rebase(repo: RepoProfile, ticketId: string, message: string): Promise<{ workdir: string; state: "rebased" | "conflict" | "merged" }>;
   /** Moves the epic branch to the rebased ticket commit: one ticket, one commit. */
   merge(repo: RepoProfile, ticketId: string): Promise<void>;
+  /**
+   * For the check of the whole epic: the epic branch with the newest base branch merged in, in a
+   * working folder of its own, with its commit and its diff against the base. Undefined if the epic
+   * changed nothing in this repository. Throws if the base conflicts with the epic.
+   */
+  epic(repo: RepoProfile): Promise<{ workdir: string; commit: string; diff: string } | undefined>;
   /** Removes the working folder and the ticket branch. */
   cleanup(repo: RepoProfile, ticketId: string): Promise<void>;
 }
@@ -39,7 +45,8 @@ export interface Workspace {
 // Files reach the containers byte for byte as committed, whatever line endings the machine's git prefers.
 const OPTIONS = ["-c", "user.name=forge", "-c", "user.email=forge@localhost", "-c", "gc.autoDetach=false", "-c", "core.autocrlf=false"];
 
-export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
+/** `remoteEnv`: what git needs to read the repositories, if they are private. */
+export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: NodeJS.ProcessEnv = {}): Workspace {
   const cloneDir = (repo: RepoProfile) => join(dataDir, "repos", repo.id);
   const workDir = (repo: RepoProfile, id: string) => join(dataDir, "worktrees", repo.id, id);
   const branch = (id: string) => `ticket/${id}`;
@@ -61,13 +68,15 @@ export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
     if (opened.has(repo.id)) return dir;
     if (!existsSync(dir)) {
       await mkdir(join(dataDir, "repos"), { recursive: true });
-      await execOk("git", [...OPTIONS, "clone", "-q", repo.url, dir]);
+      await execOk("git", [...OPTIONS, "clone", "-q", repo.url, dir], { env: { ...process.env, ...remoteEnv } });
     }
     // A killed orchestrator leaves the locks of its git commands behind. Nothing else works in this clone.
     for await (const lock of glob("**/*.lock", { cwd: join(dir, ".git") })) await rm(join(dir, ".git", lock));
     if ((await tryGit(dir, "checkout", "-q", "-f", epicBranch)).code !== 0) {
+      // A new epic starts from what the repository is now, not from what it was at the time of an earlier one.
+      await execOk("git", [...OPTIONS, "fetch", "-q", "origin"], { cwd: dir, env: { ...process.env, ...remoteEnv } });
       const hasDev = (await tryGit(dir, "rev-parse", "--verify", "-q", "origin/dev")).code === 0;
-      await git(dir, "checkout", "-q", "-f", "-b", epicBranch, hasDev ? "origin/dev" : "HEAD");
+      await git(dir, "checkout", "-q", "-f", "-b", epicBranch, hasDev ? "origin/dev" : "origin/HEAD");
     }
     await git(dir, "reset", "-q", "--hard", epicBranch);
     opened.add(repo.id);
@@ -134,6 +143,25 @@ export function gitWorkspace(dataDir: string, epicBranch: string): Workspace {
     }),
     merge: (repo, id) => locked(repo, async () => {
       await git(await clone(repo), "merge", "-q", "--ff-only", branch(id));
+    }),
+    epic: (repo) => locked(repo, async () => {
+      if (!existsSync(cloneDir(repo))) return undefined;
+      const dir = await clone(repo);
+      await execOk("git", [...OPTIONS, "fetch", "-q", "origin"], { cwd: dir, env: { ...process.env, ...remoteEnv } });
+      const base = (await tryGit(dir, "rev-parse", "--verify", "-q", "origin/dev")).code === 0 ? "origin/dev" : "origin/HEAD";
+      if ((await git(dir, "rev-list", "--count", `${base}..${epicBranch}`)).trim() === "0") return undefined;
+      if ((await tryGit(dir, "merge", "-q", "--no-edit", base)).code !== 0) {
+        await tryGit(dir, "merge", "--abort");
+        throw new Error(`${repo.id}: ${base} conflicts with ${epicBranch}. Merge it into the branch in ${dir} by hand`);
+      }
+      const commit = (await git(dir, "rev-parse", epicBranch)).trim();
+      const workdir = workDir(repo, "epic");
+      if (!existsSync(workdir)) {
+        await git(dir, "worktree", "prune");
+        await git(dir, "worktree", "add", "-q", "--detach", workdir, commit);
+      }
+      await restore(repo, "epic", commit);
+      return { workdir, commit, diff: await git(dir, "diff", `${base}...${commit}`) };
     }),
     cleanup: (repo, id) => locked(repo, async () => {
       const dir = await clone(repo);

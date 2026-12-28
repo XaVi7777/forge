@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
+import type { AgentRequest } from "../src/adapter.ts";
 import { answer, fakeAdapter, fixture } from "./helpers.ts";
 
 const MINUTE = 60_000;
@@ -10,10 +13,12 @@ test("a limit on one account moves the work to the other account, and the run do
   const fx = await fixture([
     { key: "x", title: "First" },
     { key: "y", title: "Second" },
-  ]);
+  ], "grep -q ok *.txt");
   const pool = await fx.accounts(["a", "b"]);
+  // A file of its own for each ticket: with the same change in both, the one taken after the other is merged has nothing to do.
+  const work = (req: AgentRequest) => writeFile(join(req.workdir, `${/: (First|Second)$/m.exec(req.task)![1]}.txt`), "ok\n");
   const agent = fakeAdapter(
-    async (req) => (req.account.id === "a" ? exhausted() : answer(req, "ok\n")),
+    async (req) => (req.account.id === "a" ? exhausted() : work(req)),
     async (req) => (req.account.id === "a" ? exhausted() : undefined),
   );
   const opened = pool.open();

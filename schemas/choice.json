@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["feature", "reason", "links"],
+  "properties": {
+    "feature": { "type": ["string", "null"], "description": "The identifier of the chosen issue, or null" },
+    "reason": { "type": "string" },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["feature", "blocker", "kind", "reason", "area", "title", "text"],
+        "properties": {
+          "feature": { "type": "string", "description": "The identifier of the blocked issue" },
+          "blocker": { "type": "string", "description": "The identifier of the issue that blocks it" },
+          "kind": { "enum": ["work", "settled", "decision", "customer"] },
+          "reason": { "type": "string" },
+          "area": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"], "description": "For customer: the title of the issue" },
+          "text": { "type": ["string", "null"], "description": "The comment, or for customer the text of the issue" }
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,13 @@ limits:
   crashes: 3           # agent crashes in a row before a ticket is blocked
   ticket_minutes: 60   # time budget of one attempt; a project profile can override it
   parallel: 4          # tickets worked on by agents at the same time (proposed); the merge queue runs beside them
+  epic_rounds: 3       # checks of a whole epic that may end in new tickets before a human is asked (proposed)
+
+# What a ticket goes through before the merge queue. The epic is checked as a whole at the end, so by
+# default a ticket only passes the ticket gate once, in the queue. `review: true` also runs the gate
+# before the queue and lets the verifier judge every ticket.
+tickets:
+  review: false
 
 # The beads lease of a ticket in progress (design section 5). Beads fixes its lifetime at 5 minutes.
 lease:
@@ -15,6 +22,16 @@ lease:
 # The account pool (FR-15, FR-16).
 accounts:
   limit_pause_minutes: 60   # proposed; how long an account rests after a limit when the provider does not say when it resets
+
+# The knowledge base (FR-72, design 9.1).
+knowledge:
+  check_minutes: 10   # proposed; how often a run looks whether the product documents have changed
+
+# `forge watch` (design 9.4).
+watch:
+  poll_seconds: 60    # proposed; how often Linear is asked for new issues and answers
+  quiet_seconds: 60   # proposed; an answer is taken when nobody has added to it for this long
+  retry_minutes: 15   # proposed; the longest pause between tries while something keeps failing
 
 # Model tier -> provider model. The only place that names models (FR-13).
 models:
@@ -34,12 +51,20 @@ sandbox:
     proxy_image: node:24-alpine   # runs docker/proxy/proxy.cjs; any image with node
     allow:
       - registry.npmjs.org    # package registry
+      - binaries.prisma.sh    # engines that Prisma downloads on its first command
       - github.com            # git host, over https
       - api.anthropic.com     # provider: model calls of Claude Code
 
 # Ticket gate: profile commands in order, with the reason code of a failure.
 # A command missing from the project profile is skipped.
 ticket_gate:
+  - { command: install, reason: BUILD_FAIL }
+  - { command: build, reason: BUILD_FAIL }
+  - { command: typecheck, reason: TYPE_ERROR }
+  - { command: test, reason: UNIT_FAIL }
+
+# The same for the branch of the whole epic (gate 8), before the agents review it.
+epic_gate:
   - { command: install, reason: BUILD_FAIL }
   - { command: build, reason: BUILD_FAIL }
   - { command: typecheck, reason: TYPE_ERROR }
