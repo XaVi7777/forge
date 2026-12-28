@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -42,8 +43,14 @@ export interface Profile {
   repos: RepoProfile[];
   knowledge?: KnowledgeSource[];
   /** The team `forge watch` takes features from, by its key, and the names of the statuses it moves them to. */
-  linear?: { team: string; statuses?: { in_progress?: string; acceptance?: string; done?: string } };
+  linear?: { team: string; statuses?: { in_progress?: string; acceptance?: string; done?: string }; /** The label of a question to the customer. */ customer_label?: string };
   budgets?: { ticket_minutes?: number };
+}
+
+/** Who answers what (FR-61): `owners.yaml` of the service repository. People are named by their display name in Linear. */
+export interface Owners {
+  default: string;
+  areas?: Record<string, string>;
 }
 
 const platformRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -67,4 +74,6 @@ export async function loadRole(id: string): Promise<RoleSpec> {
   if (!role.output_schema) return { ...role, output_schema: undefined };
   return { ...role, output_schema: JSON.parse(await readFile(join(platformRoot, role.output_schema), "utf8")) };
 }
+export const loadOwners = async (serviceDir: string): Promise<Owners | undefined> =>
+  existsSync(join(serviceDir, "owners.yaml")) ? yaml<Owners>(join(serviceDir, "owners.yaml")) : undefined;
 export const loadProfile = (serviceDir: string) => yaml<Profile>(join(serviceDir, "product.yaml"));

@@ -177,17 +177,28 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
 test("issues to choose from, comments, answers and statuses go through the Linear API", async () => {
   const sent: { query: string; variables: any }[] = [];
   const comments: any[] = [];
+  const issues: any[] = [];
+  const links: any[] = [];
   const node = (n: number, over: object) => ({
     identifier: `MOD-${n}`, title: "T", description: null, url: "u", priorityLabel: "High", project: null, assignee: null, labels: { nodes: [{ name: "Epic" }] },
     inverseRelations: { nodes: [] }, ...over,
   });
-  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, state: { type: state } } });
+  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, labels: { nodes: [] }, state: { type: state } } });
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
     const { query, variables } = JSON.parse(text);
     sent.push({ query, variables });
     const data = (): unknown => {
+      if (query.includes("users(")) return { users: { nodes: variables.name === "artem" ? [{ id: "u-artem", url: "https://linear.app/x/profiles/artem" }] : [] } };
+      if (query.includes("issueCreate")) return issues.push(variables.input), { issueCreate: { success: true } };
+      if (query.includes("issueRelationCreate")) return links.push(variables.input), { issueRelationCreate: { success: true } };
+      if (query.includes("issueLabels")) return { teams: { nodes: [{ id: "t1" }] }, issueLabels: { nodes: variables.label === "Customer" ? [{ id: "l1" }] : [] } };
+      if (variables.ids) return { issues: { nodes: [
+        { id: "q1", title: "Discount", description: "How much?", state: { type: "completed" }, comments: { nodes: [{ body: "5 percent", createdAt: "2026-12-28" }] } },
+        { id: "q2", title: "Open", description: "", state: { type: "unstarted" }, comments: { nodes: [] } },
+      ] } };
+      if (query.includes("relations {")) return { issues: { nodes: issues.filter((i) => i.id === variables.id).map(() => ({ id: "x", relations: { nodes: links } })) } };
       if (query.includes("commentCreate")) return comments.push(variables.input), { commentCreate: { success: true } };
       if (query.includes("issueUpdate")) return { issueUpdate: { success: true } };
       if (query.includes("parent:")) return { comments: { nodes: [
@@ -210,11 +221,21 @@ test("issues to choose from, comments, answers and statuses go through the Linea
   try {
     const found = await client.candidates("MOD");
     assert.deepEqual(found.map((c) => [c.id, c.blockedBy.map((b) => b.id), c.taken]), [["MOD-1", ["MOD-8"], false], ["MOD-3", [], true], ["MOD-4", [], false]]);
-    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", comments: ["a", "b"] }]);
+    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", labels: [], comments: ["a", "b"] }]);
     await client.comment("MOD-1", "uuid-1", "Hello");
     await client.comment("MOD-1", "uuid-1", "Hello");
     assert.deepEqual(comments, [{ id: "uuid-1", issueId: "MOD-1", body: "Hello" }], "sent once");
     assert.deepEqual((await client.replies("uuid-1")).map((r) => r.body), ["first", "second"]);
+    await client.comment("MOD-1", "uuid-2", "Look", ["artem", "artem"]);
+    assert.equal(comments[1].body, "https://linear.app/x/profiles/artem\n\nLook");
+    await assert.rejects(client.user("nobody"), /no user with the display name nobody/);
+    const q = { id: "q", link: "r", team: "MOD", title: "T", description: "D", label: "Customer", owner: "artem", blocks: "MOD-1" };
+    await client.ask(q);
+    await client.ask(q);
+    assert.deepEqual(issues, [{ id: "q", teamId: "t1", title: "T", description: "D", labelIds: ["l1"], assigneeId: "u-artem" }]);
+    assert.deepEqual(links, [{ id: "r", type: "blocks", issueId: "q", relatedIssueId: "MOD-1" }]);
+    await assert.rejects(client.ask({ ...q, id: "q9", label: "Nope" }), /no label Nope/);
+    assert.deepEqual([...(await client.answers(["q1", "q2"]))], [["q1", "Question: Discount\nHow much?\nAnswer:\n5 percent"]]);
     await client.move("MOD-1", "In Progress");
     assert.deepEqual(sent.at(-1)!.variables, { id: "uuid", stateId: "s1" });
     await assert.rejects(client.move("MOD-1", "Review"), /no status Review/);

@@ -16,4 +16,5 @@ instructions:
   - depends_on lists the tickets whose result this one needs, and also any ticket that changes the same files, the database schema or the dependencies, because independent tickets run at the same time.
   - documents names the documents a ticket must follow, by the beginning of their title, such as ADR-0003. Name only those it needs.
   - Do not guess about behaviour, permissions, money or personal data. If the documents are silent or contradict each other, ask in questions with the answer you recommend. A question is blocking if another answer would change the tickets. A minor detail you settled yourself goes to assumptions.
+  - A question goes to the customer only if nobody but them can know or decide it - their rules, prices, people, equipment, legal matters. Technical choices and what the documents already allow to derive go to the team. For the customer write the text so that it can be read alone - the context, the question, what you recommend and what you do until there is an answer, without technical words.
   - Write tickets in English. Write summary, questions, assumptions and out_of_scope in the language of the feature.

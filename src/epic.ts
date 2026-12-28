@@ -132,9 +132,17 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
         };
       }));
       for (const r of results) if (r.remarks && r.blocking.length === 0) await pass(r.key, commit, r.remarks);
-      return results.flatMap((r) => r.blocking).map((f) => ({
-        title: f.title, labels, reason: "CRITERIA_NOT_MET", description: [f.description, ...(f.file ? [`File: ${f.file}`] : [])].join("\n\n"),
-        acceptance: f.acceptance.map((a) => `- ${a}`).join("\n"),
+      // One ticket per file: the reviewers often find the same, and two agents must not fix it side by side.
+      const groups = new Map<unknown, Finding[]>();
+      for (const f of results.flatMap((r) => r.blocking)) groups.set(f.file ?? f, [...(groups.get(f.file ?? f) ?? []), f]);
+      return [...groups.values()].map((group) => ({
+        title: group[0]!.title, labels, reason: "CRITERIA_NOT_MET",
+        description: [
+          ...(group.length > 1 ? ["Several findings about one file; some may describe the same problem."] : []),
+          ...group.map((f) => (group.length > 1 ? `${f.title}\n${f.description}` : f.description)),
+          ...(group[0]!.file ? [`File: ${group[0]!.file}`] : []),
+        ].join("\n\n"),
+        acceptance: [...new Set(group.flatMap((f) => f.acceptance))].map((a) => `- ${a}`).join("\n"),
       }));
     } finally {
       await rm(join(workdir, DIFF_FILE), { force: true });

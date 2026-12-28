@@ -70,3 +70,20 @@ test("a red check of the whole epic is fixed before the review, and a change of 
   assert.ok(existsSync(join(agent.epicReviews[3]!.workdir, "other.txt")), "the check sees dev as it is now");
   assert.equal(existsSync(join(agent.epicReviews[3]!.workdir, DIFF_FILE)), false);
 });
+
+test("findings about one file become one ticket, so that agents do not fix the same thing side by side", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const agent = fakeAdapter(async (req, call) => answer(req, `ok ${call}`), undefined, async (req, call) => {
+    if (call > 2) return found();
+    return req.role.id === "security-reviewer"
+      ? found(finding("Guessable link", true), { ...finding("No docs", true), file: "docs.md" })
+      : found(finding("Weak token", true));
+  });
+  assert.equal((await fx.complete(agent)).accepted, true);
+  const added = (await fx.tracker.all(fx.ids.epic!)).filter((t) => t.id !== fx.ids.a);
+  assert.equal(added.length, 2);
+  const both = added.find((t) => t.description.includes("File: answer.txt"))!;
+  assert.match(both.description, /Weak token[\s\S]*Because Weak token/);
+  assert.match(both.description, /Guessable link[\s\S]*Because Guessable link/);
+  assert.equal(both.acceptance, "- it is fixed", "the same criterion once");
+});

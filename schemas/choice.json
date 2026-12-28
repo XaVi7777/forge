@@ -10,13 +10,15 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["feature", "blocker", "blocks", "reason", "comment"],
+        "required": ["feature", "blocker", "kind", "reason", "area", "title", "text"],
         "properties": {
           "feature": { "type": "string", "description": "The identifier of the blocked issue" },
           "blocker": { "type": "string", "description": "The identifier of the issue that blocks it" },
-          "blocks": { "type": "boolean" },
+          "kind": { "enum": ["work", "settled", "decision", "customer"] },
           "reason": { "type": "string" },
-          "comment": { "type": ["string", "null"], "description": "The comment for the blocked issue if the link does not block, or null" }
+          "area": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"], "description": "For customer: the title of the issue" },
+          "text": { "type": ["string", "null"], "description": "The comment, or for customer the text of the issue" }
         }
       }
     }

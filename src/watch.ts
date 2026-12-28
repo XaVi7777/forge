@@ -4,8 +4,8 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Delivery } from "./github.ts";
 import { agentCaller, NoAccount, type CallerDeps } from "./call.ts";
-import type { Profile, RoleSpec } from "./config.ts";
-import type { Candidate, Feature, LinearClient } from "./linear.ts";
+import type { Owners, Profile, RoleSpec } from "./config.ts";
+import type { Candidate, Feature, LinearClient, Question } from "./linear.ts";
 import type { EpicSummary } from "./epic.ts";
 import type { Draft, createPlanner } from "./planner.ts";
 import type { Tracker } from "./tracker.ts";
@@ -21,13 +21,17 @@ interface Progress {
   epic?: string;
   comment?: string;
   said?: string;
+  /** With `questions`: the issues the customer was asked in, by their UUIDs. All of them must be finished. */
+  asked?: string[];
+  /** With `questions`: nobody is asked in the thread, only in the issues. */
+  threadless?: boolean;
 }
 
 /** `watch.json` of the data folder: everything the watcher must not forget between two looks. */
 interface State {
   features: Record<string, Progress>;
   /** What is still to be written to Linear, in order. It stays here until Linear has it. */
-  outbox: ({ issue: string; comment: string; body: string } | { issue: string; status: string })[];
+  outbox: ({ issue: string; comment: string; body: string; tags?: string[] } | { issue: string; status: string } | { ask: Question })[];
   /** The candidates among which nothing was found, so that they are not judged again until one changes. */
   nothingIn?: string;
   /** Links people were already told about, as "blocked<blocker": once is enough. */
@@ -40,6 +44,8 @@ export interface WatchDeps extends CallerDeps {
   linear: () => LinearClient;
   /** The product manager role, which chooses what to build. */
   role: RoleSpec;
+  /** Who answers questions (FR-61). Without it nobody is tagged and the customer is asked in the feature. */
+  owners?: Owners;
   /** A planner for a feature, with the product documents as they are now. */
   planner: (feature: string) => Promise<Pick<ReturnType<typeof createPlanner>, "draft" | "approve">>;
   /** Works through an epic; `decision` is a human's answer about changed documents. */
@@ -81,8 +87,9 @@ export function createWatcher(deps: WatchDeps) {
   async function flush(): Promise<void> {
     while (state!.outbox.length > 0) {
       const post = state!.outbox[0]!;
-      if ("status" in post) await deps.linear().move(post.issue, post.status);
-      else await deps.linear().comment(post.issue, post.comment, post.body);
+      if ("ask" in post) await deps.linear().ask(post.ask);
+      else if ("status" in post) await deps.linear().move(post.issue, post.status);
+      else await deps.linear().comment(post.issue, post.comment, post.body, post.tags);
       state!.outbox.shift();
       await save();
     }
@@ -90,11 +97,25 @@ export function createWatcher(deps: WatchDeps) {
 
   const clean = (text: string) => deps.secrets().reduce((t, s) => t.replaceAll(s, "[removed]"), text);
 
+  const ownerOf = (area: unknown) => (typeof area === "string" && deps.owners?.areas?.[area]) || deps.owners?.default;
+  const tagsOf = (areas: unknown[]) => [...new Set(areas.map(ownerOf))].filter((o) => o !== undefined);
+
+  /** Puts a question to the customer into the outbox. Undefined if the product has no label or nobody to give it to. */
+  function ask(issue: string, q: { title: string; text: string; area: unknown }): string | undefined {
+    const label = profile.linear?.customer_label;
+    const owner = ownerOf(q.area);
+    if (!label || !owner) return undefined;
+    const id = randomUUID();
+    state!.outbox.push({ ask: { id, link: randomUUID(), team: profile.linear!.team, title: clean(q.title), description: clean(q.text), label, owner, blocks: issue } });
+    return id;
+  }
+
   /** The next stage of a feature, with what people see of it in Linear. Saved before anything is sent. */
-  async function enter(id: string, next: Progress, body: string, move?: string): Promise<void> {
+  async function enter(id: string, next: Progress, body: string, move?: string, areas: unknown[] = [null]): Promise<void> {
     const comment = randomUUID();
     state!.features[id] = { ...next, comment };
-    state!.outbox.push({ issue: id, comment, body: clean(body) });
+    const waits = ["questions", "stuck", "documents"].includes(next.stage) && !next.threadless;
+    state!.outbox.push({ issue: id, comment, body: clean(body), ...(waits ? { tags: tagsOf(areas) } : {}) });
     if (move) state!.outbox.push({ issue: id, status: move });
     delete state!.nothingIn;
     await save();
@@ -124,7 +145,17 @@ export function createWatcher(deps: WatchDeps) {
         ...(assumptions.length > 0 ? [`**Assumptions**\n${bullets(assumptions)}`] : []),
       ];
       if (blocking.length > 0) {
-        return enter(id, { stage: "questions", title }, ["Forge needs answers before it starts.", blocking.map((q, i) => `${i + 1}. ${q.text}`).join("\n"), ASK, ...rest].join("\n\n"));
+        const asked: string[] = [];
+        const team = blocking.filter((q) => {
+          const issue = q.to === "customer" ? ask(id, { title: q.title || q.text.slice(0, 80), text: q.text, area: q.area }) : undefined;
+          if (issue) asked.push(issue);
+          return !issue;
+        });
+        return enter(id, { stage: "questions", title, asked, threadless: team.length === 0 }, [
+          "Forge needs answers before it starts.",
+          ...(asked.length > 0 ? [`Questions to the customer are separate issues that block this one: ${asked.length}. Write the answer as a comment there and close the issue.`] : []),
+          ...(team.length > 0 ? [team.map((q, i) => `${i + 1}. ${q.text}`).join("\n"), ASK] : []), ...rest,
+        ].join("\n\n"), undefined, team.map((q) => q.area ?? null));
       }
       epic = await planner.approve(id);
       return enter(id, { stage: "running", title, epic }, ["Forge starts this feature.", summary, `**Tickets**\n${bullets(tickets.map((t) => t.title))}`, ...rest].join("\n\n"), status.running);
@@ -161,12 +192,16 @@ export function createWatcher(deps: WatchDeps) {
     ].join("\n\n"));
   }
 
-  /** The answer in the thread of a feature, once its author has stopped writing. */
+  /** The answers in the thread of a feature, once their author has stopped writing, and in the issues of the customer. */
   async function answerTo(feature: Progress): Promise<string | undefined> {
+    const asked = feature.asked ?? [];
+    const answers = asked.length > 0 ? await deps.linear().answers(asked) : new Map<string, string>();
+    if (answers.size < asked.length) return undefined;
+    if (feature.threadless) return [...answers.values()].join("\n\n");
     const replies = await deps.linear().replies(feature.comment!);
     const last = replies.at(-1);
     if (!last || now().getTime() - Date.parse(last.createdAt) < settings.watch.quiet_seconds * 1000) return undefined;
-    return replies.map((r) => r.body).join("\n\n");
+    return [...replies.map((r) => r.body), ...answers.values()].join("\n\n");
   }
 
   /** Takes up a feature whose question was answered. True if there was one. */
@@ -211,25 +246,38 @@ export function createWatcher(deps: WatchDeps) {
     await mkdir(workdir, { recursive: true });
     const task = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Repositories: ${profile.repos.map((r) => r.id).join(", ")}`,
+      `Areas of questions: ${Object.keys(deps.owners?.areas ?? {}).join(", ") || "none"}`,
       "", "## Candidates", ...(free.length > 0 ? free.map(about) : ["None."]),
       "", "## Blocked issues", ...(blocked.length > 0 ? blocked.map(about) : ["None."]),
-      "", "## What blocks them", ...[...blockers.values()].map((b) => ["", `### ${b.id}: ${b.title}`, b.description.slice(0, 2000),
+      "", "## What blocks them", ...[...blockers.values()].map((b) => ["", `### ${b.id}: ${b.title}`, `Labels: ${b.labels.join(", ") || "none"}.`, b.description.slice(0, 2000),
         ...(b.comments.length > 0 ? ["Comments, the latest last:", b.comments.join("\n---\n").slice(-6000)] : [])].join("\n")),
     ].join("\n");
     const result = await call(role, "choice", workdir, task);
     await rm(workdir, { recursive: true, force: true });
-    const answer = result.resultJson as { feature?: unknown; reason?: unknown; links?: { feature?: unknown; blocker?: unknown; blocks?: unknown; reason?: unknown; comment?: unknown }[] } | undefined;
+    const answer = result.resultJson as { feature?: unknown; reason?: unknown; links?: { feature?: unknown; blocker?: unknown; kind?: unknown; reason?: unknown; area?: unknown; title?: unknown; text?: unknown }[] } | undefined;
     const chosen = result.status === "done" ? free.find((c) => c.id === answer?.feature) : undefined;
     log(`chosen: ${chosen?.id ?? "nothing"}. ${answer?.reason ?? `No answer (${result.status}: ${result.summary.slice(0, 200)})`}`);
     if (result.status === "done" && Array.isArray(answer?.links)) {
-      for (const { feature, blocker, blocks, reason, comment } of answer.links) {
+      const links = answer.links.flatMap((l) => {
+        const found = blocked.find((c) => c.id === l.feature)?.blockedBy.find((b) => b.id === l.blocker);
+        return found ? [{ ...l, found }] : [];
+      });
+      for (const l of links) log(`${l.feature}: ${l.blocker} is ${l.kind}. ${l.reason}`);
+      for (const { feature, blocker, kind, area, title, text, found } of links) {
         const link = `${feature}<${blocker}`;
-        const real = blocked.some((c) => c.id === feature && c.blockedBy.some((b) => b.id === blocker));
-        if (!real) continue;
-        log(`${feature}: ${blocker} ${blocks === false ? "does not really block it" : "blocks it"}. ${reason}`);
-        if (blocks !== false || typeof comment !== "string" || !comment.trim() || state!.doubted?.includes(link)) continue;
+        // People are asked only about what would let the work start: not while other work has to come first.
+        const siblings = links.filter((l) => l.feature === feature);
+        const waits = siblings.some((l) => l.kind === "work") || siblings.length < blocked.find((c) => c.id === feature)!.blockedBy.length;
+        if (waits || kind === "work" || typeof text !== "string" || !text.trim() || state!.doubted?.includes(link)) continue;
+        const issue = String(feature);
+        if (kind === "customer") {
+          // The blocker is that very question already.
+          if (profile.linear?.customer_label && found.labels.includes(profile.linear.customer_label)) continue;
+          if (!ask(issue, { title: String(title || `${blocker}`), text, area })) continue;
+        } else {
+          state!.outbox.push({ issue, comment: randomUUID(), body: clean(text), tags: tagsOf([area]) });
+        }
         (state!.doubted ??= []).push(link);
-        state!.outbox.push({ issue: String(feature), comment: randomUUID(), body: clean(comment) });
       }
     }
     if (!chosen) state!.nothingIn = seen;

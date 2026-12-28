@@ -29,6 +29,7 @@ export interface Blocker {
   id: string;
   title: string;
   description: string;
+  labels: string[];
   comments: string[];
 }
 
@@ -49,11 +50,31 @@ export interface Reply {
   createdAt: string;
 }
 
+/** A question to the customer, as an issue of its own that blocks the one it is about. */
+export interface Question {
+  /** UUIDs of the caller's for the issue and for the link, so that a repeated call creates nothing twice. */
+  id: string;
+  link: string;
+  team: string;
+  title: string;
+  description: string;
+  label: string;
+  /** The display name of who gets it. */
+  owner: string;
+  /** The issue it blocks. */
+  blocks: string;
+}
+
 export interface LinearClient {
+  /** Throws if nobody has this display name. */
+  user(name: string): Promise<{ id: string; url: string }>;
+  ask(question: Question): Promise<void>;
+  /** What was answered to questions, by the UUID of the issue; a question that is still open is not there. */
+  answers(ids: string[]): Promise<Map<string, string>>;
   /** The issues of a team (by its key, such as MOD) that nobody has started. */
   candidates(team: string): Promise<Candidate[]>;
-  /** Comments on an issue. `id` is a UUID of the caller's, so that a repeated call does not repeat the comment. */
-  comment(issue: string, id: string, body: string): Promise<void>;
+  /** Comments on an issue. `id` is a UUID of the caller's, so that a repeated call does not repeat the comment. `tags`: display names. */
+  comment(issue: string, id: string, body: string, tags?: string[]): Promise<void>;
   /** What people answered in the thread of a comment, the oldest first. */
   replies(comment: string): Promise<Reply[]>;
   /** Moves an issue to the status with this name. */
@@ -73,7 +94,7 @@ const CANDIDATES = `query ($team: String!, $after: String) {
   issues(filter: { team: { key: { eq: $team } }, state: { type: { in: ["backlog", "unstarted"] } } }, first: 50, after: $after) {
     nodes {
       identifier title description url priorityLabel project { name } assignee { isMe } labels(first: 20) { nodes { name } }
-      inverseRelations(first: 50) { nodes { type issue { id identifier title description state { type } } } }
+      inverseRelations(first: 50) { nodes { type issue { id identifier title description labels(first: 10) { nodes { name } } state { type } } } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -111,6 +132,12 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
     return body.data;
   }
 
+  async function user(name: string): Promise<{ id: string; url: string }> {
+    const { nodes } = (await request(`query ($name: String!) { users(filter: { displayName: { eqIgnoreCase: $name } }) { nodes { id url } } }`, { name })).users;
+    if (!nodes[0]) throw new Error(`Linear has no user with the display name ${name}: correct owners.yaml`);
+    return nodes[0];
+  }
+
   return {
     async feature(id) {
       const { identifier, title, description, url } = (await request(FEATURE, { id })).issue;
@@ -119,8 +146,8 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
     async candidates(team) {
       const found: Candidate[] = [];
       const blockers = new Map<string, Blocker>();
-      const blocker = ({ id, identifier, title, description }: any): Blocker => {
-        if (!blockers.has(id)) blockers.set(id, { id: identifier, title, description: description ?? "", comments: [] });
+      const blocker = ({ id, identifier, title, description, labels }: any): Blocker => {
+        if (!blockers.has(id)) blockers.set(id, { id: identifier, title, description: description ?? "", labels: labels.nodes.map((l: any) => l.name), comments: [] });
         return blockers.get(id)!;
       };
       let after: string | null = null;
@@ -142,10 +169,41 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
       }
       return found;
     },
-    async comment(issue, id, body) {
+    user,
+    async ask(q) {
+      const { nodes } = (await request(`query ($id: ID!) { issues(filter: { id: { eq: $id } }) { nodes { id inverseRelations { nodes { id } } relations { nodes { id } } } } }`, { id: q.id })).issues;
+      if (nodes.length === 0) {
+        const found = await request(
+          `query ($team: String!, $label: String!) { teams(filter: { key: { eq: $team } }) { nodes { id } } issueLabels(filter: { name: { eq: $label }, or: [{ team: { key: { eq: $team } } }, { team: { null: true } }] }) { nodes { id } } }`,
+          { team: q.team, label: q.label },
+        );
+        const label = found.issueLabels.nodes[0];
+        if (!label) throw new Error(`Linear has no label ${q.label}: name it in product.yaml, linear.customer_label`);
+        const assigneeId = (await user(q.owner)).id;
+        await request(`mutation ($input: IssueCreateInput!) { issueCreate(input: $input) { success } }`, {
+          input: { id: q.id, teamId: found.teams.nodes[0].id, title: q.title, description: q.description, labelIds: [label.id], assigneeId },
+        });
+      }
+      if (nodes[0]?.relations.nodes.length > 0) return;
+      await request(`mutation ($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
+        input: { id: q.link, type: "blocks", issueId: q.id, relatedIssueId: q.blocks },
+      });
+    },
+    async answers(ids) {
+      const { nodes } = (await request(
+        `query ($ids: [ID!]!) { issues(filter: { id: { in: $ids } }, first: 50) { nodes { id title description state { type } comments(first: 50) { nodes { body createdAt } } } } }`, { ids },
+      )).issues;
+      return new Map(nodes.filter((n: any) => FINISHED.includes(n.state.type)).map((n: any) => {
+        const said = n.comments.nodes.sort((a: any, b: any) => a.createdAt.localeCompare(b.createdAt)).map((c: any) => c.body);
+        return [n.id, [`Question: ${n.title}`, n.description, "Answer:", ...(said.length > 0 ? said : ["closed without a comment: go on as recommended"])].join("\n")];
+      }));
+    },
+    async comment(issue, id, body, tags = []) {
       // A list, because asking for one comment that does not exist is an error.
       if ((await request(`query ($id: ID!) { comments(filter: { id: { eq: $id } }) { nodes { id } } }`, { id })).comments.nodes.length > 0) return;
-      await request(`mutation ($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`, { input: { id, issueId: issue, body } });
+      // Linear turns the address of a profile into a mention.
+      const urls = tags.length > 0 ? [(await Promise.all([...new Set(tags)].map(user))).map((u) => u.url).join(" ")] : [];
+      await request(`mutation ($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`, { input: { id, issueId: issue, body: [...urls, body].join("\n\n") } });
     },
     async replies(comment) {
       const { nodes } = (await request(`query ($id: ID!) { comments(filter: { parent: { id: { eq: $id } } }, first: 100) { nodes { id body createdAt user { id } } } }`, { id: comment })).comments;
