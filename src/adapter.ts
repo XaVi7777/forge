@@ -1,13 +1,13 @@
 import type { ModelTier, RoleSpec } from "./config.ts";
 
 /**
- * One account of the pool (FR-14). The core knows only its id and where its token
- * lives; what the file holds is the adapter's business.
+ * One account of the pool (FR-14). The core knows only its id; what the token is
+ * for is the adapter's business.
  */
 export interface AccountHandle {
   id: string;
-  /** Permissions 600 (NFR-6). Read by the adapter at the moment of the call. */
-  tokenFile: string;
+  /** Reads the token at the moment of the call (NFR-6). Throws if it is unusable. */
+  token(): string;
 }
 
 export interface AgentRequest {
@@ -20,6 +20,8 @@ export interface AgentRequest {
   /** The account that serves the call, from the pool (`src/accounts.ts`). */
   account: AccountHandle;
   timeoutMs: number;
+  /** The folder with the product documents of the role; the agent sees it read-only at `KNOWLEDGE_DIR` of the sandbox. */
+  knowledge?: string;
   /** Where the adapter saves the raw agent output. */
   logPath: string;
 }

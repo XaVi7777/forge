@@ -1,23 +1,21 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openAccountPool, readToken } from "../src/accounts.ts";
+import { openAccountPool } from "../src/accounts.ts";
 import type { AccountHandle, AgentResult } from "../src/adapter.ts";
+import { openKeys } from "../src/env.ts";
 
 const START = new Date("2026-12-19T10:00:00Z");
 const MINUTE = 60_000;
 
-/** A pool folder with one token file per id, and a clock the test moves. */
+/** A data folder with one account key per id, and a clock the test moves. */
 async function fixture(ids: string[]) {
   const dir = await mkdtemp(join(tmpdir(), "forge-accounts-"));
-  for (const id of ids) {
-    await writeFile(join(dir, `${id}.token`), `secret-of-${id}\n`);
-    await chmod(join(dir, `${id}.token`), 0o600);
-  }
+  await writeFile(join(dir, ".env"), "OTHER_KEY=x\nACCOUNT_TOKEN_unused=\n" + ids.map((id) => `ACCOUNT_TOKEN_${id}=secret-of-${id}\n`).join(""), { mode: 0o600 });
   let time = START.getTime();
-  const open = () => openAccountPool({ dir, limitPauseMinutes: 60, now: () => new Date(time) });
+  const open = () => openAccountPool({ dir: join(dir, "accounts"), keys: openKeys(dir, {}), limitPauseMinutes: 60, now: () => new Date(time) });
   return { dir, open, at: (minutes: number) => new Date(START.getTime() + minutes * MINUTE), advance: (minutes: number) => (time += minutes * MINUTE) };
 }
 
@@ -34,16 +32,14 @@ function account(pool: ReturnType<typeof openAccountPool>): AccountHandle {
   return (got as { account: AccountHandle }).account;
 }
 
-test("accounts are the token files of the folder and take calls in turn", async () => {
-  const { dir, open } = await fixture(["a", "b"]);
-  await writeFile(join(dir, "notes.txt"), "not an account");
+test("accounts are the account keys of the data folder and take calls in turn", async () => {
+  const { open } = await fixture(["a", "b"]);
   const pool = open();
 
   assert.deepEqual(pool.accounts(), [{ id: "a" }, { id: "b" }]);
   const first = account(pool);
-  assert.deepEqual(first, { id: "a", tokenFile: join(dir, "a.token") });
   assert.deepEqual([account(pool).id, account(pool).id, account(pool).id], ["b", "a", "b"]);
-  assert.equal(readToken(first), "secret-of-a");
+  assert.equal(first.token(), "secret-of-a");
 });
 
 test("results other than a limit change nothing", async () => {
@@ -104,14 +100,14 @@ test("an account whose token is rejected is excluded and reported", async () => 
   assert.deepEqual(pool.acquire(), { status: "rejected", accounts: ["a", "b"] });
 });
 
-test("a rejected account returns once its token file is replaced", async () => {
-  const { dir, open, at } = await fixture(["a"]);
+test("a rejected account returns once its token is replaced", async () => {
+  const { dir, open } = await fixture(["a"]);
   const pool = open();
   pool.report(account(pool), rejected());
+  await writeFile(join(dir, ".env"), "# another line changed\nACCOUNT_TOKEN_a=secret-of-a\n", { mode: 0o600 });
   assert.equal(pool.acquire().status, "rejected");
 
-  await writeFile(join(dir, "a.token"), "new-secret\n");
-  await utimes(join(dir, "a.token"), at(5), at(5));
+  await writeFile(join(dir, ".env"), "ACCOUNT_TOKEN_a=new-secret\n", { mode: 0o600 });
   assert.equal(account(pool).id, "a");
   assert.equal(account(open()).id, "a");
 });
@@ -131,17 +127,19 @@ test("pauses and rejections survive a restart and no token is stored with them",
   advance(120);
   assert.deepEqual([account(open()).id], ["a"]);
 
-  assert.doesNotMatch(await readFile(join(dir, "state.json"), "utf8"), /secret/);
+  assert.doesNotMatch(await readFile(join(dir, "accounts", "state.json"), "utf8"), /secret/);
+});
+
+test("a data folder without accounts is refused, and the message says what to add", async () => {
+  const { open } = await fixture([]);
+  assert.throws(open, /No accounts: add a line ACCOUNT_TOKEN_<id>=<token> to .*\.env/);
 });
 
 // Windows has no permission bits to check.
-test("a token file readable by others is refused, and so is a folder without accounts", { skip: process.platform === "win32" }, async () => {
-  const { dir, open } = await fixture(["a", "b"]);
-  await chmod(join(dir, "b.token"), 0o640);
-  assert.throws(open, /b\.token must have permissions 600/);
-  assert.throws(() => readToken({ id: "b", tokenFile: join(dir, "b.token") }), /600/);
-
-  const empty = await fixture([]);
-  assert.throws(empty.open, /No accounts/);
-  assert.throws(() => openAccountPool({ dir: join(empty.dir, "missing"), limitPauseMinutes: 60 }), /No accounts/);
+test("a key file readable by others is refused", { skip: process.platform === "win32" }, async () => {
+  const { dir, open } = await fixture(["a"]);
+  const first = account(open());
+  await chmod(join(dir, ".env"), 0o640);
+  assert.throws(open, /\.env must have permissions 600/);
+  assert.throws(() => first.token(), /600/);
 });

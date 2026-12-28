@@ -10,11 +10,16 @@ export interface SandboxRunOptions {
   timeoutMs?: number;
   /** The command can read `workdir` but not change it (FR-29). */
   readOnly?: boolean;
+  /** A folder of product documents, mounted read-only at `KNOWLEDGE_DIR`, outside the worktree (design 9.1). */
+  knowledge?: string;
 }
+
+/** Where a command finds the folder given as `knowledge`. */
+export const KNOWLEDGE_DIR = "/knowledge";
 
 /**
  * Where agents and product commands run (design 12.1). `workdir` is the only
- * part of the machine the command can see or change.
+ * part of the machine the command can change, and besides `knowledge` the only one it can see.
  */
 export interface Sandbox {
   /** Runs a command to completion or timeout. Never rejects. */
@@ -101,7 +106,7 @@ async function proxyNetwork(cfg: DockerSandboxConfig["network"]): Promise<{ name
 
 /**
  * One throwaway container per command: the worktree is mounted at /work, nothing
- * else from the host is, and the network is closed except for the allowed hosts.
+ * else from the host is except the product documents, and the network is closed except for the allowed hosts.
  * Throws if Docker or the image is missing.
  *
  * With `owner`, every container carries the data folder of its orchestrator as a label, and the
@@ -142,6 +147,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
           "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
           "--memory", cfg.memory, "--cpus", String(cfg.cpus),
           "--volume", `${workdir}:/work${opts.readOnly ? ":ro" : ""}`, "--workdir", "/work",
+          ...(opts.knowledge ? ["--volume", `${opts.knowledge}:${KNOWLEDGE_DIR}:ro`] : []),
           // Names only: the values travel in the docker client's environment, not in its arguments.
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,
@@ -168,7 +174,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
   };
 }
 
-/** No isolation: the command runs on the host and `readOnly` is not enforced. For tests of the orchestrator only. */
+/** No isolation: the command runs on the host, `readOnly` is not enforced and `knowledge` is not mounted. For tests of the orchestrator only. */
 export function hostSandbox(): Sandbox {
   return {
     run: (workdir, argv, opts = {}) =>

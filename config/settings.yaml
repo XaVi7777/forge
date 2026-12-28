@@ -16,6 +16,10 @@ lease:
 accounts:
   limit_pause_minutes: 60   # proposed; how long an account rests after a limit when the provider does not say when it resets
 
+# The knowledge base (FR-72, design 9.1).
+knowledge:
+  check_minutes: 10   # proposed; how often a run looks whether the product documents have changed
+
 # Model tier -> provider model. The only place that names models (FR-13).
 models:
   strong: opus

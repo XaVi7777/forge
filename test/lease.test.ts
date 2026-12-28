@@ -41,6 +41,29 @@ test("the lease of a ticket is refreshed while its executor works", async () => 
   assert.ok(Date.parse(later) > Date.parse(atStart), `the heartbeat moved on (${atStart} -> ${later})`);
 });
 
+test("a slow tracker does not make the refreshes of a lease pile up", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  const { heartbeat } = fx.tracker;
+  let active = 0;
+  let most = 0;
+  let calls = 0;
+  fx.tracker.heartbeat = async (id) => {
+    calls++;
+    most = Math.max(most, ++active);
+    await sleep(700);
+    return heartbeat(id).finally(() => active--);
+  };
+  const agent = fakeAdapter(async (req) => {
+    await sleep(3000);
+    await answer(req, "ok\n");
+  });
+  const orch = await fx.orchestrator(agent, {}, { heartbeat_seconds: 0.1 });
+
+  assert.equal((await orch.run()).closed, 1);
+  assert.ok(calls >= 2, "the lease was refreshed");
+  assert.ok(most <= 2, `one refresh at a time, and the check after the agent call beside it at most (${most})`);
+});
+
 // Slow by nature: beads fixes the lease at 5 minutes, and only an expired lease proves its holder dead.
 test("a ticket left in progress by a dead orchestrator returns to the queue when its lease runs out, not before", async () => {
   const fx = await fixture([

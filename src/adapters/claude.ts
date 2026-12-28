@@ -1,8 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { readToken } from "../accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../adapter.ts";
-import type { Sandbox } from "../sandbox.ts";
+import { KNOWLEDGE_DIR, type Sandbox } from "../sandbox.ts";
 
 /** Neutral role tools -> Claude Code tools. */
 const TOOLS: Record<string, string[]> = {
@@ -33,7 +32,7 @@ function resetsAt(events: any[]): string | undefined {
 
 /**
  * Runs Claude Code in headless mode inside the sandbox, on a subscription.
- * An account's file holds the token from `claude setup-token`. It is the only
+ * An account's token comes from `claude setup-token`. It is the only
  * credential the agent gets, so an API key on the host can never override the
  * subscription (FR-17), and it reaches only the container of its own call (design 12.1).
  */
@@ -43,9 +42,9 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const base = { model: req.model, logPath: req.logPath };
       let token: string;
       try {
-        token = readToken(req.account);
+        token = req.account.token();
       } catch (e) {
-        // An unusable token file needs a human, like a token the provider refuses.
+        // An unusable key file needs a human, like a token the provider refuses.
         return { ...base, status: "limit", limit: { reason: "rejected" }, summary: (e as Error).message, usage: { durationS: 0 } };
       }
       const tools = [...new Set(req.role.tools.flatMap((t) => TOOLS[t] ?? []))];
@@ -53,13 +52,13 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const r = await opts.sandbox.run(
         req.workdir,
         // The stream carries the same result record as `--output-format json`, plus the limit events.
-        ["claude", "-p", req.task, "--output-format", "stream-json", "--verbose", "--model", req.model,
+        ["claude", "-p", req.task, ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, readOnly: req.role.tools.every((t) => t === "read") },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });

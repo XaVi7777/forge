@@ -1,4 +1,5 @@
 import type { RoleSpec } from "./config.ts";
+import { KNOWLEDGE_NOTE } from "./knowledge.ts";
 import type { Ticket } from "./tracker.ts";
 
 /** The verifier verdict (design 11.3). */
@@ -23,10 +24,11 @@ export const DIFF_FILE = ".forge-review.diff";
  * executor's conversation or from earlier attempts. The diff can be larger than
  * a task may be, so the task only names the file it is in.
  */
-export function verifierTask(role: RoleSpec, ticket: Ticket): string {
+export function verifierTask(role: RoleSpec, ticket: Ticket, knowledge = false): string {
   const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
   if (ticket.description) parts.push("", ticket.description);
   if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
+  if (knowledge) parts.push("", `${KNOWLEDGE_NOTE} A diff that contradicts them does not meet the criteria.`);
   parts.push(
     "",
     `The diff of the ticket branch against the epic branch is in the file ${DIFF_FILE} in the current directory. ` +
