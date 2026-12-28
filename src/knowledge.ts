@@ -33,6 +33,13 @@ export interface Knowledge {
   /** The folder with the documents of a role and their index, or undefined if it gets none. */
   dirFor(roleId: string): string | undefined;
   /**
+   * What a task of the role says about the documents: where the ones a ticket names are, or where the
+   * index is. The documents themselves stay out of it (NFR-9). Undefined if the role gets none.
+   */
+  note(roleId: string, names: string[]): string | undefined;
+  /** Those of the names that no document has. A name is the path of a file or the beginning of a title, such as ADR-0003. */
+  missing(names: string[]): string[];
+  /**
    * How the sources differ from the snapshot now, one line per document. Empty if they do not, or if
    * a human chose to keep the snapshot over exactly this difference. Throws if a source cannot be read.
    */
@@ -50,6 +57,9 @@ export interface KnowledgeOptions {
   decision?: "accept" | "keep";
   log?: (message: string) => void;
 }
+
+/** Enough to tell whether a document concerns a ticket. */
+const GIST_CHARS = 200;
 
 interface Snapshot {
   documents: KnowledgeDocument[];
@@ -86,10 +96,19 @@ function pathOf(doc: KnowledgeDocument, inLinear: boolean): string {
   return `${doc.source}/${name}-${doc.id.slice(0, 8)}.md`;
 }
 
-/** What a task says about the documents; the documents themselves stay out of it (NFR-9). */
-export const KNOWLEDGE_NOTE =
-  `The product's documents (decisions, requirements, contracts) are in ${KNOWLEDGE_DIR}, read-only. ` +
-  `Read ${KNOWLEDGE_DIR}/index.md first, then every document that concerns this ticket, and follow them.`;
+const isNamed = (doc: KnowledgeDocument, name: string) =>
+  doc.id === name || (doc.title.startsWith(name) && !/^[\p{L}\p{N}]/u.test(doc.title.slice(name.length)));
+
+/**
+ * What a Markdown document is about, in a line: its `**Summary:**`, or the beginning of its first
+ * paragraph after headings, tables, code and lines such as `**Status:** accepted`.
+ */
+function gist(text: string): string | undefined {
+  const summary = text.match(/^\*\*Summary:\*\*(.+)$/m)?.[1];
+  const paragraph = text.replace(/^```.*?^```/gms, "").split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^(#|\||---|\*\*[^*]+:\*\*)/.test(p));
+  const line = (summary ?? paragraph)?.replace(/^\s*[*-] /gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+  return line && line.length > GIST_CHARS ? line.slice(0, GIST_CHARS).replace(/\S*$/, "…") : line;
+}
 
 /**
  * Opens the knowledge base of an epic. The first time it reads the sources and saves the snapshot;
@@ -154,26 +173,43 @@ export async function openKnowledge(opts: KnowledgeOptions): Promise<Knowledge> 
   // The folders of the roles follow from the snapshot and the profile, so they are written anew every time.
   const roleDir = (role: string) => join(dir, "roles", role);
   await rm(join(dir, "roles"), { recursive: true, force: true });
-  const roles = new Map<string, string>();
+  const roles = new Map<string, { doc: KnowledgeDocument; file: string }[]>();
   for (const role of new Set(sources.flatMap((s) => s.roles))) {
     const own = sources.filter((s) => s.roles.includes(role));
     const index = ["# Product documents", ""];
+    const given: { doc: KnowledgeDocument; file: string }[] = [];
     for (const doc of documents) {
       const source = own.find((s) => s.id === doc.source);
       if (!source) continue;
       const file = pathOf(doc, Boolean(source.linear));
       await mkdir(dirname(join(roleDir(role), file)), { recursive: true });
       await writeFile(join(roleDir(role), file), doc.text);
+      given.push({ doc, file });
       index.push(`- ${source.id}: ${doc.title} — \`${file}\``);
+      const about = file.endsWith(".md") ? gist(doc.text) : undefined;
+      if (about) index.push(`  ${about}`);
     }
-    if (index.length === 2) continue;
+    if (given.length === 0) continue;
     await writeFile(join(roleDir(role), "index.md"), index.join("\n") + "\n");
-    roles.set(role, roleDir(role));
+    roles.set(role, given);
   }
 
   return {
     documents: () => documents,
-    dirFor: (role) => roles.get(role),
+    dirFor: (role) => (roles.has(role) ? roleDir(role) : undefined),
+    note(role, names) {
+      const given = roles.get(role);
+      if (!given) return undefined;
+      const where = `The product's documents (decisions, requirements, contracts) are in ${KNOWLEDGE_DIR}, read-only. `;
+      const named = given.filter(({ doc }) => names.some((n) => isNamed(doc, n)));
+      if (named.length === 0) return `${where}Read ${KNOWLEDGE_DIR}/index.md first, then every document that concerns this ticket, and follow them.`;
+      return [
+        `${where}Read these, which concern this ticket, and follow them:`,
+        ...named.map(({ doc, file }) => `- ${doc.title} — ${KNOWLEDGE_DIR}/${file}`),
+        `The rest are listed in ${KNOWLEDGE_DIR}/index.md; look there only if these leave a question open.`,
+      ].join("\n");
+    },
+    missing: (names) => names.filter((n) => !documents.some((d) => isNamed(d, n))),
     async changes() {
       const now = (await fetchAll()).documents;
       if ([fingerprint(documents), kept].includes(fingerprint(now))) return [];

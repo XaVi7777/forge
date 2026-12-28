@@ -57,6 +57,42 @@ test("each role gets the documents of its sources and an index; a decision that 
   assert.match(b.log.join("\n"), /ADR-0002/, "the log names what was left out");
 });
 
+test("the index says in a line what each document is about", async () => {
+  const link = "[MOD-1](https://linear.app/x)";
+  const b = await base([ADRS, { id: "contracts", roles: ["executor"], files: "contracts/**" }], [
+    adr(1, `${ACCEPTED} (decision in ${link}).\n\n## Context\n\nThe api has no\nerror format, see ${link}.\n\nMore.`),
+    adr(2, `${ACCEPTED}\n\n**Summary:** One format for errors.\n\n## Context\n\nLong story.`),
+    adr(3, `${ACCEPTED}\n\n## Decision\n\n\`\`\`\ncode\n\`\`\`\n\n| a |\n| -- |\n\n* **Web:** ${"word ".repeat(100)}`),
+    adr(4, ACCEPTED),
+  ]);
+  await mkdir(join(b.root, "contracts"));
+  await writeFile(join(b.root, "contracts", "api.yaml"), "openapi: 3.1.0\n");
+  const lines = (await readFile(join((await b.open()).dirFor("executor")!, "index.md"), "utf8")).trimEnd().split("\n").slice(2);
+
+  assert.deepEqual(lines.slice(0, 4).filter((_, i) => i % 2), ["  The api has no error format, see MOD-1.", "  One format for errors."]);
+  assert.match(lines[5]!, /^  \*\*Web:\*\* word .{100,190}word …$/);
+  assert.match(lines[6]!, /ADR-0004/);
+  assert.match(lines[7]!, /api\.yaml/, "nothing to say about a document without prose or a file that is not Markdown");
+  assert.equal(lines.length, 8);
+});
+
+test("a task names the documents of its ticket, and only the index if the ticket names none", async () => {
+  const b = await base([{ ...ADRS, roles: ["executor"] }, { id: "contracts", roles: ["verifier"], files: "contracts/**" }], [adr(1, ACCEPTED), adr(2, ACCEPTED)]);
+  await mkdir(join(b.root, "contracts"));
+  await writeFile(join(b.root, "contracts", "api.yaml"), "openapi: 3.1.0\n");
+  const k = await b.open();
+
+  const named = k.note("executor", ["ADR-0002", "contracts/api.yaml"])!;
+  assert.match(named, /ADR-0002: Decision\/2 — \/knowledge\/adr\/ADR-0002-Decision-2-00000002\.md/);
+  assert.doesNotMatch(named, /ADR-0001|api\.yaml/, "neither the others nor what the role does not get");
+  assert.match(k.note("verifier", ["ADR-0002", "contracts/api.yaml"])!, /\/knowledge\/contracts\/contracts\/api\.yaml/);
+  assert.match(k.note("executor", [])!, /Read \/knowledge\/index\.md first/);
+  assert.match(k.note("verifier", ["ADR-0002"])!, /Read \/knowledge\/index\.md first/);
+  assert.equal(k.note("qa", ["ADR-0002"]), undefined);
+
+  assert.deepEqual(k.missing(["ADR-0001", "contracts/api.yaml", "ADR-000", "ADR-0009"]), ["ADR-000", "ADR-0009"]);
+});
+
 test("agents keep the snapshot until a human accepts the new version, or keeps the old one", async () => {
   const b = await base([ADRS], [adr(1, `${ACCEPTED}\nold`), adr(2, `${ACCEPTED}\nstays`)]);
   assert.deepEqual(await (await b.open()).changes(), []);
@@ -164,6 +200,26 @@ test("a run gives agents the documents of their role and records the versions it
   assert.doesNotMatch(agent.reviews[0]!.task, /\/knowledge/, "a role without documents is not told about them");
   const [row, ...more] = fx.journal.knowledgeDocuments("test-run");
   assert.deepEqual([row!.title, row!.updated_at, row!.sha256.length, more.length], ["ADR-0001: Decision/1", "2026-12-23T00:00:00.000Z", 64, 0]);
+});
+
+test("a ticket gives both agents the documents it names; one that does not exist stops the run before any call", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer", labels: ["doc:ADR-0002"] }]);
+  const agent = fakeAdapter((req) => answer(req, "ok\n"));
+  const b = await base([ADRS], [adr(1, ACCEPTED)]);
+  const only1 = await b.open();
+  const id = fx.ids.a!;
+  await assert.rejects((await fx.orchestrator(agent, {}, {}, { knowledge: only1 })).run(), new RegExp(`Ticket ${id}: no document ADR-0002`));
+  await assert.rejects((await fx.orchestrator(agent)).run(), /no document ADR-0002/, "also when the product has no documents at all");
+  assert.equal(agent.requests.length, 0);
+
+  b.linear.docs = [adr(1, ACCEPTED), adr(2, ACCEPTED)];
+  assert.equal((await (await fx.orchestrator(agent, {}, {}, { knowledge: only1 })).run()).stopped, "knowledge_changed", "it has just been added");
+  const both = await b.open({ decision: "accept" });
+  assert.equal((await (await fx.orchestrator(agent, {}, {}, { knowledge: both })).run()).closed, 1);
+  for (const { task } of [agent.requests[0]!, agent.reviews[0]!]) {
+    assert.match(task, /\/knowledge\/adr\/ADR-0002-/);
+    assert.doesNotMatch(task, /ADR-0001/);
+  }
 });
 
 test("documents that change during a run stop it before the next agent call or merge; after the answer it goes on", async () => {

@@ -478,7 +478,10 @@ knowledge:
 ```
 
 - `roles` says who gets the documents. Only `executor` and `verifier` exist today.
-- Agents see the documents as read-only files outside the working copy, with an index. They cannot change them or commit them.
+- Agents see the documents as read-only files outside the working copy. They cannot change them or commit them.
+- The texts are not put into every task: the task only says where the files are. The index has two lines per document, its title and what it is about; the agent opens the ones it needs.
+- What a document is about is taken from its first paragraph. To say it better, add a line `**Summary:** …` to the document.
+- To point a ticket at its documents, add labels to it: `"labels": ["repo:app", "doc:ADR-0003"]`. A name is the beginning of a title in Linear or the path of a file. Both agents are then sent straight to these documents.
 - A verifier that gets documents rejects a diff that contradicts them.
 - If a source cannot be read or gives no document, the first run of the epic does not start.
 
@@ -530,6 +533,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 | `Stopped (knowledge_changed)` | The product documents changed. Run again with `--knowledge accept` or `--knowledge keep` |
 | `Another orchestrator is already working on the data folder` | A run is already going on this data folder. Stop it or use another folder |
 | `waiting for the lease of … to run out` | The previous process died while this ticket was in progress. It returns to the queue in a few minutes; nothing to do |
+| `Ticket …: no document …` | The label `doc:<name>` of the ticket matches no document that agents get: a typo, or a decision that is not accepted. Fix the label or the document |
 | `Ticket …: cannot tell its repository` | The profile has several repositories and the ticket has no `repo:<id>` label |
 | A ticket is returned with `BUILD_FAIL` on `install` | The package host is probably not in `sandbox.network.allow` |
 | Tickets end up `blocked` | Read `bd show <id>` for the last reason and the evidence file it points to, then fix the ticket text or the project |

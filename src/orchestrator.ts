@@ -6,7 +6,7 @@ import type { AccountHandle, AgentResult, ProviderAdapter } from "./adapter.ts";
 import type { Profile, RepoProfile, RoleSpec, Settings } from "./config.ts";
 import { ticketGate } from "./gate.ts";
 import type { Journal } from "./journal.ts";
-import { KNOWLEDGE_NOTE, type Knowledge } from "./knowledge.ts";
+import type { Knowledge } from "./knowledge.ts";
 import type { Sandbox } from "./sandbox.ts";
 import type { Ticket, Tracker } from "./tracker.ts";
 import { DIFF_FILE, parseVerdict, verifierTask } from "./verifier.ts";
@@ -104,11 +104,25 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     return repo;
   }
 
+  /** The product documents a ticket names, as labels `doc:<name>` (design 11.4). */
+  const documentsOf = (ticket: Ticket) => ticket.labels.filter((l) => l.startsWith("doc:")).map((l) => l.slice("doc:".length));
+
+  /** A ticket that names a document agents cannot get is a mistake to fix before an agent works without it. */
+  async function checkTicketDocuments(): Promise<void> {
+    const mistakes = (await tracker.list(epicId)).flatMap((t) => {
+      const names = documentsOf(t);
+      const missing = knowledge ? knowledge.missing(names) : names;
+      return missing.length > 0 ? [`Ticket ${t.id}: no document ${missing.join(", ")} (label doc:<name>)`] : [];
+    });
+    if (mistakes.length > 0) throw new Error(mistakes.join("\n"));
+  }
+
   async function task(ticket: Ticket): Promise<string> {
     const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
     if (ticket.description) parts.push("", ticket.description);
     if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
-    if (knowledge?.dirFor(role.id)) parts.push("", KNOWLEDGE_NOTE);
+    const documents = knowledge?.note(role.id, documentsOf(ticket));
+    if (documents) parts.push("", documents);
     const reason = ticket.metadata.last_reason;
     if (reason) {
       parts.push("", `The previous attempt was returned with the reason code ${reason}.`);
@@ -166,7 +180,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const result = await adapter.run({
       workdir,
       role: verifier,
-      task: verifierTask(verifier, ticket, Boolean(knowledge?.dirFor(verifier.id))),
+      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket))),
       modelTier: verifier.model_tier,
       model: settings.models[verifier.model_tier],
       account,
@@ -471,6 +485,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
       });
     }
     await checkKnowledge();
+    if (!knowledgeChanged) await checkTicketDocuments(); // the change may be the very document a ticket names
     const checks = knowledge && setInterval(() => void checkKnowledge(), settings.knowledge.check_minutes * 60_000);
     try {
       for (;;) {
