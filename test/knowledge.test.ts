@@ -159,6 +159,9 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
     assert.deepEqual(seen.map((s) => [s.auth, s.variables.after]), [["lin_api_secret", null], ["lin_api_secret", "c1"]]);
     assert.deepEqual(seen[0]!.variables.filter, { project: { id: { eq: "p" } }, title: { startsWith: "ADR-" } });
 
+    answerWith = { status: 200, body: { data: { issue: { identifier: "MOD-27", title: "Sign-in", description: null, url: "u" } } } };
+    assert.deepEqual(await client.feature("MOD-27"), { id: "MOD-27", title: "Sign-in", description: "", url: "u" });
+
     const failure = async () => client.documents({ document: "d" }).then(() => assert.fail(), (e: Error) => e.message);
     answerWith = { status: 401, body: {} };
     assert.match(await failure(), /refused the key: check LINEAR_API_KEY/);
