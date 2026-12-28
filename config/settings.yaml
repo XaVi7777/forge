@@ -38,6 +38,7 @@ sandbox:
     proxy_image: node:24-alpine   # runs docker/proxy/proxy.cjs; any image with node
     allow:
       - registry.npmjs.org    # package registry
+      - binaries.prisma.sh    # engines that Prisma downloads on its first command
       - github.com            # git host, over https
       - api.anthropic.com     # provider: model calls of Claude Code
 

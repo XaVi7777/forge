@@ -127,7 +127,7 @@ These repositories and folders take part in a run:
 | Docker | 29 was used | Agents and checks run in containers |
 | Claude Code (`claude`) | 2.1.35x | Only to create a subscription token; agents use the copy inside the image |
 | A Claude subscription | | Agents run on subscriptions, not API keys |
-| Internet | | The agent reaches the npm registry, GitHub and the Anthropic API |
+| Internet | | The agent reaches the npm registry, Prisma engines, GitHub and the Anthropic API |
 
 Docker memory: every container is capped at 4 GB and four tickets run at once by default, so give Docker 16 GB or lower `limits.parallel`.
 
@@ -421,7 +421,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
 | `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
-| `sandbox.network.allow` | npm registry, GitHub, Anthropic API | The only hosts a container can reach |
+| `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
 | `ticket_gate` | install, build, typecheck, lint, test | Gate steps in order, each with the reason code of its failure |
 
 **Roles** are data in `roles/`. A role file has a goal, a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
