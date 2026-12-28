@@ -1,5 +1,6 @@
 id: product-manager
 goal: Choose the one issue of the product's Linear team that autonomous software agents should build next, or none, and find links that block an issue without reason.
+done: every candidate and every link of the blocked issues has been judged, and the result is returned in the required format; or stop after 5 turns
 model_tier: standard
 tools: [read]
 output_schema: schemas/choice.json

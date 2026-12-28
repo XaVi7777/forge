@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { AgentResult } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, pollSeconds } from "../src/config.ts";
 import type { Candidate, Reply } from "../src/linear.ts";
-import type { RunSummary } from "../src/orchestrator.ts";
+import type { EpicSummary } from "../src/epic.ts";
 import { createPlanner, type Plan } from "../src/planner.ts";
 import { createWatcher } from "../src/watch.ts";
 import { answer, fakeAdapter, fixture } from "./helpers.ts";
@@ -56,7 +56,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
   const pm = await loadRole("product-manager");
   const agent = fakeAdapter(async (req, call) => answer(req, work(call)));
   const runs: { epic: string; decision?: string }[] = [];
-  const ends: RunSummary[] = [];
+  const ends: EpicSummary[] = [];
   const open = () => createWatcher({
     ...base, tracker: f.tracker, profile, linear: () => client, role: pm, secrets: () => ["No PIN"],
     planner: async () => {
@@ -65,9 +65,9 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
     },
     run: async (epic, decision) => {
       runs.push({ epic, decision });
-      return ends.shift() ?? (await f.orchestrator(agent, { attempts: 1 }, {}, { pool }, {}, epic)).run();
+      return ends.shift() ?? f.complete(agent, { attempts: 1 }, epic);
     },
-    deliver: async (epic) => [`app: branch epic/${epic}`],
+    deliver: async (epic) => ({ lines: [`app: branch epic/${epic}`], merged: true }),
   });
   const say = (body: string, secondsAgo = 120) => (linear.replies[linear.comments.at(-1)!.id] = [{ id: "r", body, createdAt: new Date(Date.now() - secondsAgo * 1000).toISOString() }]);
   const it = { ...f, linear, tasks, open, say, runs, ends, agent, broken: 0 };
@@ -85,7 +85,7 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.match(w.linear.comments[0]!.body, /\[removed\]/, "a key never reaches Linear");
 
   assert.equal(await w.open().step(), true, "a new process goes on");
-  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-3 In Review"]);
+  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-3 Done"]);
   assert.match(w.linear.comments[1]!.body, /branch epic\//);
   assert.equal(await w.open().step(), false);
   assert.equal(await w.open().step(), false);
@@ -103,7 +103,7 @@ test("a blocking question waits for its answer without holding other features", 
 
   await watcher.step(); // chooses MOD-4
   await watcher.step(); // builds it
-  assert.deepEqual(w.linear.moves, ["MOD-4 In Progress", "MOD-4 In Review"]);
+  assert.deepEqual(w.linear.moves, ["MOD-4 In Progress", "MOD-4 Done"]);
 
   w.linear.replies[asked] = [{ id: "r", body: "better-auth", createdAt: new Date().toISOString() }];
   assert.equal(await watcher.step(), false, "the author may still be writing");
@@ -124,14 +124,14 @@ test("tickets that failed for good are asked about, and the answer gives them ne
   await watcher.step();
   await watcher.step();
   assert.match(w.agent.requests[1]!.task, /Write ok\./);
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
 test("changed documents are decided by a word in the thread", async () => {
   const w = await watching([issue("MOD-3")], ["MOD-3", plan(["a"])]);
   const watcher = w.open();
   await watcher.step();
-  w.ends.push({ closed: 0, blocked: 0, stopped: "knowledge_changed" });
+  w.ends.push({ closed: 0, blocked: 0, stopped: "knowledge_changed", accepted: false, remarks: [] });
   await watcher.step();
   w.say("Hm, accept or keep?");
   await watcher.step();
@@ -139,7 +139,7 @@ test("changed documents are decided by a word in the thread", async () => {
   w.say("Keep");
   await watcher.step();
   assert.equal(w.runs.at(-1)!.decision, "keep");
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
 test("a plan that cannot be made is reported once; what Linear did not take is sent later, once", async () => {
@@ -161,7 +161,7 @@ test("a plan that cannot be made is reported once; what Linear did not take is s
   assert.equal(w.runs.length, 1, "nothing goes on without Linear");
   w.linear.down = false;
   await watcher.step();
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Review");
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
   assert.equal(w.linear.comments.filter((c) => /finished/.test(c.body)).length, 1);
 });
 

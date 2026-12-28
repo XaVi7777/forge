@@ -1,5 +1,6 @@
 id: planner
 goal: Split one feature into tickets that autonomous agents can implement without asking anyone.
+done: every requirement of the feature is covered by a ticket or named in out_of_scope, and the plan is returned in the required format; or stop after 40 turns
 model_tier: strong
 # Read-only: the planner writes neither code nor tickets; its plan comes back as data (design section 3).
 tools: [read]

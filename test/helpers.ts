@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { openAccountPool } from "../src/accounts.ts";
 import type { AgentRequest, AgentResult, ProviderAdapter } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, type Settings } from "../src/config.ts";
+import { completeEpic } from "../src/epic.ts";
 import { openKeys } from "../src/env.ts";
 import { execOk } from "../src/exec.ts";
 import { openJournal } from "../src/journal.ts";
@@ -98,6 +99,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
     waiting: Partial<Pick<OrchestratorDeps, "pool" | "sleepUntil" | "knowledge">> = {},
     check: Partial<Settings["knowledge"]> = {},
     epicId = ids.epic!,
+    review = true,
   ) {
     const settings = await loadSettings();
     return createOrchestrator({
@@ -111,12 +113,25 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, `epic/${epicId}`),
       profile: await loadProfile(service),
-      settings: { ...settings, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
+      settings: { ...settings, tickets: { review }, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,
       epicId,
       runId: "test-run",
+    });
+  }
+
+  /** The whole way of an epic with the default settings: tickets without a review, then gate 8. */
+  async function complete(adapter: ProviderAdapter, limits: Partial<Settings["limits"]> = {}, epicId = ids.epic!) {
+    const settings = await loadSettings();
+    const pool = single.open();
+    return completeEpic({
+      tracker, journal, adapter, pool, dataDir, epicId, runId: "test-run", sandbox: hostSandbox(),
+      workspace: gitWorkspace(dataDir, `epic/${epicId}`), profile: await loadProfile(service),
+      settings: { ...settings, limits: { ...settings.limits, ...limits } },
+      reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
+      runTickets: (await orchestrator(adapter, limits, {}, { pool }, {}, epicId, false)).run,
     });
   }
 
@@ -126,7 +141,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   /** Runs bd on the tracker's database, for what the tracker interface does not show. */
   const bd = (...args: string[]) => execOk("bd", ["-C", service, ...args], { env: BD_ENV });
 
-  return { ids, tracker, journal, orchestrator, accounts, git, bd, epicBranch, dataDir, service };
+  return { ids, tracker, journal, orchestrator, complete, code, accounts, git, bd, epicBranch, dataDir, service };
 }
 
 /** The verifier verdict (design 11.3) as an agent result. */
@@ -150,15 +165,23 @@ type Act = (req: AgentRequest, call: number) => Promise<Partial<AgentResult> | v
 export function fakeAdapter(
   act: Act,
   verify: Act = async () => {},
-): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[]; diffs: string[] } {
+  review: Act = async () => {},
+): ProviderAdapter & { requests: AgentRequest[]; reviews: AgentRequest[]; diffs: string[]; epicReviews: AgentRequest[] } {
   const requests: AgentRequest[] = [];
   const reviews: AgentRequest[] = [];
   const diffs: string[] = [];
+  const epicReviews: AgentRequest[] = [];
   return {
     requests,
     reviews,
     diffs,
+    epicReviews,
     async run(req) {
+      if (["epic-verifier", "security-reviewer"].includes(req.role.id)) {
+        const call = epicReviews.push(req);
+        const none = { resultJson: { summary: "", findings: [] } };
+        return { status: "done", summary: "done", model: "fake", usage: { durationS: 1 }, logPath: req.logPath, ...none, ...(await review(req, call)) };
+      }
       const isVerifier = req.role.id === "verifier";
       const calls = isVerifier ? reviews : requests;
       const call = calls.push(req);

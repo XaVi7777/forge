@@ -22,6 +22,17 @@ export interface NewEpic {
   tickets: { key: string; title: string; description: string; acceptance: string; labels: string[]; dependsOn: string[] }[];
 }
 
+/** A ticket added to an epic that exists, with what made it necessary. */
+export interface NewTicket {
+  title: string;
+  description: string;
+  acceptance: string;
+  labels: string[];
+  reason: string;
+  /** A file the executor gets the end of. */
+  evidence?: string;
+}
+
 /** The ticket tracker as the orchestrator sees it. The orchestrator is its only writer (FR-9). */
 export interface Tracker {
   /** Makes sure the tracker knows the Forge statuses and keeps its events journal. */
@@ -30,6 +41,8 @@ export interface Tracker {
   ready(epicId: string): Promise<string[]>;
   /** Tickets of the epic that are not closed, the longest unchanged first. */
   list(epicId: string): Promise<Ticket[]>;
+  /** All tickets of the epic, closed ones included. */
+  all(epicId: string): Promise<Ticket[]>;
   get(id: string): Promise<Ticket>;
   /** Atomically takes a ticket, with a lease. False if someone else already holds it. */
   claim(id: string): Promise<boolean>;
@@ -50,6 +63,8 @@ export interface Tracker {
   reopen(id: string, note: string): Promise<void>;
   /** The epic of a Linear feature, closed ones included. */
   epicOf(feature: string): Promise<string | undefined>;
+  /** Adds a ticket to an epic; a blocked one waits for a human. */
+  createTicket(epicId: string, ticket: NewTicket, blocked: boolean): Promise<void>;
   /** Creates the epic and its tickets, all or nothing. Returns the id of the epic. */
   createEpic(epic: NewEpic): Promise<string>;
 }
@@ -88,6 +103,9 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
     },
     async list(epicId) {
       return JSON.parse(await ok(["list", "--parent", epicId, "--sort", "updated", "--reverse", "--limit", "0", "--json"])).map(ticket);
+    },
+    async all(epicId) {
+      return JSON.parse(await ok(["list", "--parent", epicId, "--all", "--limit", "0", "--json"])).map(ticket);
     },
     async get(id) {
       return ticket(JSON.parse(await ok(["show", id, "--json"]))[0]);
@@ -129,6 +147,12 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
     async epicOf(feature) {
       const rows = JSON.parse(await ok(["list", "--type", "epic", "--metadata-field", `feature=${feature}`, "--all", "--limit", "0", "--json"]));
       return rows[0]?.id;
+    },
+    async createTicket(epicId, t, blocked) {
+      const metadata = { last_reason: t.reason, last_evidence: t.evidence ?? null };
+      const { id } = JSON.parse(await ok(["create", t.title, "--parent", epicId, "--type", "task", "--description", t.description,
+        "--acceptance", t.acceptance, "--labels", t.labels.join(","), "--metadata", JSON.stringify(metadata), "--json"]));
+      if (blocked) await ok(["update", id, "-s", "blocked"]);
     },
     async createEpic(epic) {
       const graph = {

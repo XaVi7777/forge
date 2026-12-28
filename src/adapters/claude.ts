@@ -52,7 +52,10 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const r = await opts.sandbox.run(
         req.workdir,
         // The stream carries the same result record as `--output-format json`, plus the limit events.
-        ["claude", "-p", req.task, ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
+        ["claude", "-p", ...(req.role.done
+          // Claude Code goes on until the condition holds, judged after every answer. The condition is short, so the task goes beside it.
+          ? [`/goal ${req.role.done}`, "--append-system-prompt", req.task]
+          : [req.task]), ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
          "--tools", tools.join(","),

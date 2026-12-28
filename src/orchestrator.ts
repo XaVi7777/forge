@@ -65,8 +65,8 @@ export interface RunSummary {
 }
 
 /**
- * The outer loop of a run (FR-1). Several tickets at a time go through the executor, the ticket gate
- * and the verifier; accepted tickets reach the epic branch through the merge queue, one at a time
+ * The outer loop of a run (FR-1). Several tickets at a time go through the executor and, if the settings
+ * ask for it, the ticket gate and the verifier; then they reach the epic branch through the merge queue, one at a time
  * per repository (FR-19). All state lives in the tracker, git and the journal, so a new process
  * continues where the old one stopped (FR-2, FR-3).
  */
@@ -361,6 +361,13 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     await workspace.commit(repo, id, `${id}: ${ticket.title}`);
     if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
 
+    // The report is kept for the closing note; the verifier never sees it.
+    await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
+    if (!settings.tickets.review) {
+      await tracker.setStatus(id, "merge_queue");
+      return "queued";
+    }
+
     const gate = await ticketGate(
       sandbox, workdir, repo.commands, settings.ticket_gate, join(dataDir, "evidence", `${id}-${attempt}.log`), timeoutMs,
     );
@@ -370,8 +377,6 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     });
     if (gate.verdict === "fail") return sendBack(ticket, attempt, gate.reasonCode!, gate.evidencePath);
 
-    // The executor's report is kept for the closing note; the verifier never sees it.
-    await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
     await tracker.setStatus(id, "in_review");
     return "in_review";
   }

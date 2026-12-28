@@ -19,45 +19,96 @@ export function gitAuth(token: string): NodeJS.ProcessEnv {
   };
 }
 
-/** Pushes a branch of the clone and opens a pull request for it, or finds the open one. Returns its URL. */
-export async function pullRequest(
-  opts: { repo: string; cloneDir: string; branch: string; title: string; body: string; token: string }, api = "https://api.github.com",
-): Promise<string> {
-  const { repo, branch } = opts;
-  async function request(method: string, path: string, body?: object): Promise<any> {
-    const res = await fetch(`${api}/repos/${repo}${path}`, {
-      method, headers: { authorization: `Bearer ${opts.token}`, accept: "application/vnd.github+json", "user-agent": "forge" },
-      body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000),
-    });
-    const answer: any = await res.json().catch(() => undefined);
-    if (!res.ok) throw new Error(`GitHub answered ${res.status} to ${method} ${repo}${path}: ${answer?.message ?? "no message"}`);
-    return answer;
-  }
-  await execOk("git", ["push", "-q", `https://github.com/${repo}.git`, `${branch}:${branch}`], { cwd: opts.cloneDir, env: { ...process.env, ...gitAuth(opts.token) } });
-  const [open] = await request("GET", `/pulls?state=open&head=${encodeURIComponent(`${repo.split("/")[0]}:${branch}`)}`);
-  if (open) return open.html_url;
-  const branches: { name: string }[] = await request("GET", "/branches?per_page=100");
-  const base = branches.some((b) => b.name === "dev") ? "dev" : (await request("GET", "")).default_branch;
-  return (await request("POST", "/pulls", { title: opts.title, body: opts.body, head: branch, base })).html_url;
+export interface Delivery {
+  /** For people: what happened in each repository. */
+  lines: string[];
+  /** Everything is in `dev`. If not, a human has to merge. */
+  merged: boolean;
 }
 
+export interface DeliveryOptions {
+  dataDir: string;
+  repos: RepoProfile[];
+  branch: string;
+  title: string;
+  body: string;
+  token: () => string;
+}
+
+const CI_START_MS = 5 * 60_000; // how long after opening a pull request its workflows may still be missing
+
 /**
- * Hands over the epic branch of every repository the epic changed: a pull request on GitHub, or the
- * place of the branch for a repository that is elsewhere. Returns a line for each.
+ * Hands over the checked epic branch of every repository the epic changed (gate 9): a pull request on
+ * GitHub, merged into `dev` once the workflows of the repository are green. A repository without a `dev` keeps the
+ * pull request open: only a human merges into another branch (FR-52). One that is not on GitHub keeps the local branch.
+ * Throws if this has to be tried again later: the workflows are running, or `dev` has moved on since the check.
  */
-export async function deliver(
-  opts: { dataDir: string; repos: RepoProfile[]; branch: string; title: string; body: string; token: () => string }, api?: string,
-): Promise<string[]> {
+export async function deliver(opts: DeliveryOptions, api = "https://api.github.com"): Promise<Delivery> {
+  const { branch } = opts;
   const lines: string[] = [];
+  const ready: { id: string; pull: any; request: ReturnType<typeof client>; commit: string }[] = [];
+  let merged = true;
+
+  function client(repo: string) {
+    return async (method: string, path: string, body?: object): Promise<any> => {
+      const res = await fetch(`${api}/repos/${repo}${path}`, {
+        method, headers: { authorization: `Bearer ${opts.token()}`, accept: "application/vnd.github+json", "user-agent": "forge" },
+        body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      });
+      const answer: any = await res.json().catch(() => undefined);
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} to ${method} ${repo}${path}: ${answer?.message ?? "no message"}`);
+      return answer;
+    };
+  }
+
   for (const { id, url } of opts.repos) {
     const cloneDir = join(opts.dataDir, "repos", id);
-    if (!existsSync(cloneDir)) continue;
-    // The branch the epic started from, as in the workspace.
-    const hasDev = (await exec("git", ["rev-parse", "--verify", "-q", "origin/dev"], { cwd: cloneDir })).code === 0;
-    const commits = await exec("git", ["rev-list", "--count", `${hasDev ? "origin/dev" : "origin/HEAD"}..${opts.branch}`], { cwd: cloneDir });
-    if (commits.code !== 0 || commits.stdout.trim() === "0") continue;
+    const git = (...args: string[]) => exec("git", args, { cwd: cloneDir });
+    if (!existsSync(cloneDir) || (await git("rev-parse", "--verify", "-q", branch)).code !== 0) continue;
+    const commit = (await git("rev-parse", branch)).stdout.trim();
+    const hasDev = (await git("rev-parse", "--verify", "-q", "origin/dev")).code === 0;
+    const changed = (await git("rev-list", "--count", `${hasDev ? "origin/dev" : "origin/HEAD"}..${branch}`)).stdout.trim() !== "0";
     const repo = githubRepo(url);
-    lines.push(`${id}: ${repo ? await pullRequest({ repo, cloneDir, branch: opts.branch, title: opts.title, body: opts.body, token: opts.token() }, api) : `branch \`${opts.branch}\` in \`${cloneDir}\``}`);
+    if (!repo) {
+      if (!changed) continue;
+      merged = false;
+      lines.push(`${id}: branch \`${branch}\` in \`${cloneDir}\``);
+      continue;
+    }
+    const request = client(repo);
+    const pulls: any[] = await request("GET", `/pulls?state=all&head=${encodeURIComponent(`${repo.split("/")[0]}:${branch}`)}`);
+    // Merged by an earlier try that did not get to report it.
+    const done = pulls.find((p) => p.merged_at && p.head.sha === commit);
+    if (done) lines.push(`${id}: ${done.html_url}, merged into \`${done.base.ref}\``);
+    if (done || !changed) continue;
+
+    await execOk("git", ["push", "-q", `https://github.com/${repo}.git`, `${branch}:${branch}`], { cwd: cloneDir, env: { ...process.env, ...gitAuth(opts.token()) } });
+    const base = hasDev ? "dev" : (await request("GET", "")).default_branch;
+    const pull = pulls.find((p) => p.state === "open") ?? (await request("POST", "/pulls", { title: opts.title, body: opts.body, head: branch, base }));
+    if (base !== "dev") {
+      merged = false;
+      lines.push(`${id}: ${pull.html_url} into \`${base}\``);
+      continue;
+    }
+    const { workflow_runs: runs } = await request("GET", `/actions/runs?head_sha=${commit}&per_page=100`);
+    const hasWorkflows = (await git("ls-tree", "--name-only", branch, ".github/workflows/")).stdout.trim() !== "";
+    const starting = runs.length === 0 && hasWorkflows && Date.now() - Date.parse(pull.created_at) < CI_START_MS;
+    if (starting || runs.some((r: any) => r.status !== "completed")) throw new Error(`${id}: the workflows of ${pull.html_url} are not finished`);
+    const red = runs.filter((r: any) => !["success", "skipped", "neutral"].includes(r.conclusion)).map((r: any) => r.name);
+    if (red.length > 0) {
+      merged = false;
+      lines.push(`${id}: ${pull.html_url} is not merged, its workflows failed: ${red.join(", ")}`);
+      continue;
+    }
+    // The check of the epic holds only for the `dev` it was made on.
+    if ((await request("GET", `/compare/dev...${encodeURIComponent(branch)}`)).behind_by > 0) throw new Error(`${id}: dev has changed since the epic was checked; it is checked again`);
+    ready.push({ id, pull, request, commit });
   }
-  return lines;
+
+  // Together or not at all, as far as GitHub allows (FR-50).
+  for (const { id, pull, request, commit } of ready) {
+    if (merged) await request("PUT", `/pulls/${pull.number}/merge`, { sha: commit, merge_method: "merge" });
+    lines.push(merged ? `${id}: ${pull.html_url}, merged into \`dev\`` : `${id}: ${pull.html_url} into \`dev\`, not merged because of the others`);
+  }
+  return { lines, merged };
 }

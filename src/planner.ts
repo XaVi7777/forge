@@ -198,7 +198,8 @@ export function createPlanner(deps: PlannerDeps) {
       const { feature, plan } = draft;
       if (plan.questions.some((q) => q.blocking)) throw new Error(`The plan of ${id} has blocking questions: answer them with --remarks first`);
       const epic = await tracker.createEpic({
-        feature: id, title: feature.title, description: `${feature.url}\n\n${plan.summary}`,
+        feature: id, title: feature.title, // What the whole epic is checked against when its tickets are closed (gate 8).
+        description: [feature.url, feature.description, plan.summary, ...list("Out of scope", plan.out_of_scope), ...list("Assumptions", plan.assumptions)].join("\n\n"),
         tickets: plan.tickets.map((t) => ({
           key: t.key, title: t.title, description: t.description, acceptance: t.acceptance.map((a) => `- ${a}`).join("\n"), dependsOn: t.depends_on,
           labels: [`repo:${t.repo}`, `area:${t.area}`, ...t.documents.map((d) => `doc:${d}`)],

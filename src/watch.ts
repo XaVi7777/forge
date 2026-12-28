@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Delivery } from "./github.ts";
 import { agentCaller, NoAccount, type CallerDeps } from "./call.ts";
 import type { Profile, RoleSpec } from "./config.ts";
 import type { Candidate, Feature, LinearClient } from "./linear.ts";
-import type { RunSummary } from "./orchestrator.ts";
+import type { EpicSummary } from "./epic.ts";
 import type { Draft, createPlanner } from "./planner.ts";
 import type { Tracker } from "./tracker.ts";
 
@@ -42,9 +43,9 @@ export interface WatchDeps extends CallerDeps {
   /** A planner for a feature, with the product documents as they are now. */
   planner: (feature: string) => Promise<Pick<ReturnType<typeof createPlanner>, "draft" | "approve">>;
   /** Works through an epic; `decision` is a human's answer about changed documents. */
-  run: (epic: string, decision?: "accept" | "keep") => Promise<RunSummary>;
-  /** Hands over a finished epic. Returns a line per repository: a pull request, or where the branch is. */
-  deliver: (epic: string, feature: Pick<Feature, "id" | "title">) => Promise<string[]>;
+  run: (epic: string, decision?: "accept" | "keep") => Promise<EpicSummary>;
+  /** Hands over a checked epic: a line per repository, and whether all of it is merged. */
+  deliver: (epic: string, feature: Pick<Feature, "id" | "title">, remarks: string[]) => Promise<Delivery>;
   /** Values that must never reach Linear (NFR-6). */
   secrets: () => string[];
   now?: () => Date;
@@ -67,6 +68,7 @@ export function createWatcher(deps: WatchDeps) {
   const status = {
     running: profile.linear?.statuses?.in_progress ?? "In Progress",
     delivered: profile.linear?.statuses?.acceptance ?? "In Review",
+    merged: profile.linear?.statuses?.done ?? "Done",
   };
   let state: State | undefined;
 
@@ -140,9 +142,12 @@ export function createWatcher(deps: WatchDeps) {
       return enter(id, { ...feature, stage: "documents" }, "The product documents changed while Forge was working on this feature. Reply in this thread with one word: `accept` to use the new versions for the remaining tickets, or `keep` to finish on the old ones.");
     }
     const left = await tracker.list(epic);
-    if (left.length === 0) {
-      const results = await deps.deliver(epic, { id, title: feature.title });
-      return enter(id, { ...feature, stage: "delivered" }, `Forge finished this feature. It waits for your review.\n\n${bullets(results)}`, status.delivered);
+    if (summary.accepted) {
+      const { lines, merged } = await deps.deliver(epic, { id, title: feature.title }, summary.remarks);
+      return enter(id, { ...feature, stage: "delivered" }, [
+        merged ? "Forge finished this feature: checked as a whole, reviewed for security and merged." : "Forge finished and checked this feature. **It waits for you to merge it.**",
+        bullets(lines), ...(summary.remarks.length > 0 ? [`**Noticed, not fixed**\n${bullets(summary.remarks)}`] : []),
+      ].join("\n\n"), merged ? status.merged : status.delivered);
     }
     const blocked = await Promise.all(left.filter((t) => t.status === "blocked").map(async (t) => {
       const evidence = String(t.metadata.last_evidence ?? "");
