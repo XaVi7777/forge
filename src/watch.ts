@@ -29,6 +29,8 @@ interface State {
   outbox: ({ issue: string; comment: string; body: string } | { issue: string; status: string })[];
   /** The candidates among which nothing was found, so that they are not judged again until one changes. */
   nothingIn?: string;
+  /** Links people were already told about, as "blocked<blocker": once is enough. */
+  doubted?: string[];
 }
 
 export interface WatchDeps extends CallerDeps {
@@ -84,12 +86,13 @@ export function createWatcher(deps: WatchDeps) {
     }
   }
 
+  const clean = (text: string) => deps.secrets().reduce((t, s) => t.replaceAll(s, "[removed]"), text);
+
   /** The next stage of a feature, with what people see of it in Linear. Saved before anything is sent. */
   async function enter(id: string, next: Progress, body: string, move?: string): Promise<void> {
     const comment = randomUUID();
-    const clean = deps.secrets().reduce((text, s) => text.replaceAll(s, "[removed]"), body);
     state!.features[id] = { ...next, comment };
-    state!.outbox.push({ issue: id, comment, body: clean });
+    state!.outbox.push({ issue: id, comment, body: clean(body) });
     if (move) state!.outbox.push({ issue: id, status: move });
     delete state!.nothingIn;
     await save();
@@ -187,27 +190,46 @@ export function createWatcher(deps: WatchDeps) {
 
   async function choose(): Promise<Candidate | undefined> {
     const all = await deps.linear().candidates(profile.linear!.team);
-    const free: Candidate[] = [];
-    for (const c of all) if (!c.taken && c.blockedBy.length === 0 && !state!.features[c.id]) free.push(c);
-    const seen = JSON.stringify(free);
-    if (free.length === 0 || seen === state!.nothingIn) return undefined;
+    const ours = all.filter((c) => !c.taken && !state!.features[c.id]);
+    const free = ours.filter((c) => c.blockedBy.length === 0);
+    const blocked = ours.filter((c) => c.blockedBy.length > 0);
+    const seen = JSON.stringify(ours);
+    if (ours.length === 0 || seen === state!.nothingIn) return undefined;
 
-    log(`choosing among ${free.map((c) => c.id).join(", ")}`);
+    log(`choosing among ${free.map((c) => c.id).join(", ") || "nothing"}; blocked: ${blocked.map((c) => c.id).join(", ") || "none"}`);
+    const blockers = new Map(blocked.flatMap((c) => c.blockedBy.map((b) => [b.id, b])));
+    const about = (c: Candidate) => [
+      "", `### ${c.id}: ${c.title}`, `Priority: ${c.priority}. Project: ${c.project ?? "none"}. Labels: ${c.labels.join(", ") || "none"}.`,
+      ...(c.blockedBy.length > 0 ? [`Blocked by: ${c.blockedBy.map((b) => b.id).join(", ")}.`] : []), c.description.slice(0, 2000),
+    ].join("\n");
     const workdir = join(dataDir, "choice");
     await mkdir(workdir, { recursive: true });
     const task = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Repositories: ${profile.repos.map((r) => r.id).join(", ")}`,
-      ...free.map((c) => ["", `## ${c.id}: ${c.title}`, `Priority: ${c.priority}. Project: ${c.project ?? "none"}. Labels: ${c.labels.join(", ") || "none"}.`, c.description.slice(0, 2000)].join("\n")),
+      "", "## Candidates", ...(free.length > 0 ? free.map(about) : ["None."]),
+      "", "## Blocked issues", ...(blocked.length > 0 ? blocked.map(about) : ["None."]),
+      "", "## What blocks them", ...[...blockers.values()].map((b) => ["", `### ${b.id}: ${b.title}`, b.description.slice(0, 2000),
+        ...(b.comments.length > 0 ? ["Comments, the latest last:", b.comments.join("\n---\n").slice(-6000)] : [])].join("\n")),
     ].join("\n");
     const result = await call(role, "choice", workdir, task);
     await rm(workdir, { recursive: true, force: true });
-    const answer = result.resultJson as { feature?: unknown; reason?: unknown } | undefined;
+    const answer = result.resultJson as { feature?: unknown; reason?: unknown; links?: { feature?: unknown; blocker?: unknown; blocks?: unknown; reason?: unknown; comment?: unknown }[] } | undefined;
     const chosen = result.status === "done" ? free.find((c) => c.id === answer?.feature) : undefined;
     log(`chosen: ${chosen?.id ?? "nothing"}. ${answer?.reason ?? `No answer (${result.status}: ${result.summary.slice(0, 200)})`}`);
-    if (!chosen) {
-      state!.nothingIn = seen;
-      await save();
+    if (result.status === "done" && Array.isArray(answer?.links)) {
+      for (const { feature, blocker, blocks, reason, comment } of answer.links) {
+        const link = `${feature}<${blocker}`;
+        const real = blocked.some((c) => c.id === feature && c.blockedBy.some((b) => b.id === blocker));
+        if (!real) continue;
+        log(`${feature}: ${blocker} ${blocks === false ? "does not really block it" : "blocks it"}. ${reason}`);
+        if (blocks !== false || typeof comment !== "string" || !comment.trim() || state!.doubted?.includes(link)) continue;
+        (state!.doubted ??= []).push(link);
+        state!.outbox.push({ issue: String(feature), comment: randomUUID(), body: clean(comment) });
+      }
     }
+    if (!chosen) state!.nothingIn = seen;
+    await save();
+    await flush();
     return chosen;
   }
 

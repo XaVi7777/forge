@@ -24,6 +24,14 @@ export interface Feature {
   url: string;
 }
 
+/** An unfinished issue that blocks another; `comments`: the latest ones, the oldest first. */
+export interface Blocker {
+  id: string;
+  title: string;
+  description: string;
+  comments: string[];
+}
+
 /** An issue nobody has started. */
 export interface Candidate extends Feature {
   priority: string;
@@ -32,7 +40,7 @@ export interface Candidate extends Feature {
   /** Assigned to somebody other than the owner of the key. */
   taken: boolean;
   /** Issues that block it and are not finished. */
-  blockedBy: string[];
+  blockedBy: Blocker[];
 }
 
 export interface Reply {
@@ -65,10 +73,13 @@ const CANDIDATES = `query ($team: String!, $after: String) {
   issues(filter: { team: { key: { eq: $team } }, state: { type: { in: ["backlog", "unstarted"] } } }, first: 50, after: $after) {
     nodes {
       identifier title description url priorityLabel project { name } assignee { isMe } labels(first: 20) { nodes { name } }
-      inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } }
+      inverseRelations(first: 50) { nodes { type issue { id identifier title description state { type } } } }
     }
     pageInfo { hasNextPage endCursor }
   }
+}`;
+const DISCUSSIONS = `query ($issues: [ID!]!) {
+  comments(filter: { issue: { id: { in: $issues } } }, first: 200) { nodes { body createdAt issue { id } } }
 }`;
 const FINISHED = ["completed", "canceled", "duplicate"];
 
@@ -107,17 +118,29 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
     },
     async candidates(team) {
       const found: Candidate[] = [];
+      const blockers = new Map<string, Blocker>();
+      const blocker = ({ id, identifier, title, description }: any): Blocker => {
+        if (!blockers.has(id)) blockers.set(id, { id: identifier, title, description: description ?? "", comments: [] });
+        return blockers.get(id)!;
+      };
       let after: string | null = null;
       for (;;) {
         const { nodes, pageInfo }: { nodes: any[]; pageInfo: { hasNextPage: boolean; endCursor: string } } = (await request(CANDIDATES, { team, after })).issues;
         found.push(...nodes.map((n) => ({
           id: n.identifier, title: n.title, description: n.description ?? "", url: n.url, priority: n.priorityLabel, project: n.project?.name ?? null,
           labels: n.labels.nodes.map((l: any) => l.name), taken: n.assignee ? !n.assignee.isMe : false,
-          blockedBy: n.inverseRelations.nodes.filter((r: any) => r.type === "blocks" && !FINISHED.includes(r.issue.state.type)).map((r: any) => r.issue.identifier),
+          blockedBy: n.inverseRelations.nodes.filter((r: any) => r.type === "blocks" && !FINISHED.includes(r.issue.state.type))
+            .map((r: any) => blocker(r.issue)),
         })));
-        if (!pageInfo.hasNextPage) return found;
+        if (!pageInfo.hasNextPage) break;
         after = pageInfo.endCursor;
       }
+      if (blockers.size > 0) {
+        const { nodes }: { nodes: any[] } = (await request(DISCUSSIONS, { issues: [...blockers.keys()] })).comments;
+        nodes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        for (const n of nodes) blockers.get(n.issue.id)?.comments.push(n.body);
+      }
+      return found;
     },
     async comment(issue, id, body) {
       // A list, because asking for one comment that does not exist is an error.

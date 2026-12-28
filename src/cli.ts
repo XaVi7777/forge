@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { openAccountPool, type AccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
-import { loadProfile, loadRole, loadSettings } from "./config.ts";
+import { loadProfile, loadRole, loadSettings, pollSeconds } from "./config.ts";
 import { openKeys } from "./env.ts";
 import { deliver, gitAuth, githubRepo } from "./github.ts";
 import { openJournal, type Journal } from "./journal.ts";
@@ -19,7 +19,7 @@ import { createWatcher } from "./watch.ts";
 import { gitWorkspace } from "./workspace.ts";
 
 const USAGE = `Usage:
-  forge watch --service <service repo dir> --data <data dir>
+  forge watch --service <service repo dir> --data <data dir> [--poll <seconds>]
   forge plan --service <service repo dir> --data <data dir> --feature <Linear issue, such as MOD-27> [--remarks <text> | --approve]
   forge run --service <service repo dir> --data <data dir> --epic <beads epic id> [--knowledge accept|keep]`;
 
@@ -27,7 +27,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     service: { type: "string" }, data: { type: "string" }, epic: { type: "string" }, knowledge: { type: "string" },
-    feature: { type: "string" }, remarks: { type: "string" }, approve: { type: "boolean" },
+    feature: { type: "string" }, remarks: { type: "string" }, approve: { type: "boolean" }, poll: { type: "string" },
   },
 });
 const decision = values.knowledge as "accept" | "keep" | undefined;
@@ -131,6 +131,7 @@ async function watch(): Promise<never> {
   if (!profile.linear?.team) throw new Error("product.yaml does not name the Linear team: add linear: { team: <key, such as MOD> }");
   linear(); // a missing key is reported now, not after the first feature
   if (profile.repos.some((r) => githubRepo(r.url))) keys.get("GITHUB_TOKEN");
+  settings.watch.poll_seconds = pollSeconds(values.poll, keys.names("FORGE_POLL_SECONDS").includes("FORGE_POLL_SECONDS") ? keys.get("FORGE_POLL_SECONDS") : undefined, settings.watch.poll_seconds);
   const tracker = beadsTracker(serviceDir);
   const pool = openPool();
   const journal = openJournal(join(dataDir, "forge.db"));
@@ -147,7 +148,7 @@ async function watch(): Promise<never> {
       body: `Built by Forge from ${feature.id}, epic ${epic}: one commit per ticket. Every ticket passed the project's checks and an independent verifier; a human accepts the whole.`,
     }),
   });
-  log(`watching the Linear team ${profile.linear.team}`);
+  log(`watching the Linear team ${profile.linear.team} every ${settings.watch.poll_seconds} s`);
   let pause = 0; // seconds; grows while something keeps failing
   let last = "";
   for (;;) {
@@ -157,7 +158,7 @@ async function watch(): Promise<never> {
       last = "";
     } catch (e) {
       const message = (e as Error).message;
-      pause = Math.min(Math.max(pause, settings.watch.poll_seconds) * 2, settings.watch.retry_minutes * 60);
+      pause = Math.min(Math.max(pause, settings.watch.poll_seconds) * 2, Math.max(settings.watch.retry_minutes * 60, settings.watch.poll_seconds));
       if (message !== last) log(`cannot go on, trying again: ${message}`);
       last = message;
     }

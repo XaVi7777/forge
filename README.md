@@ -337,10 +337,10 @@ linear:
 It needs `LINEAR_API_KEY` with the right to write and, if the code is on GitHub, `GITHUB_TOKEN` ([Keys](#keys)). Then:
 
 ```
-npm run forge -- watch --service ~/toy/service --data ~/forge-data
+npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
 ```
 
-1. Once a minute it looks at the issues of the team that nobody has started. It skips those blocked by an unfinished issue and those assigned to another person. An agent picks the next one that is development work, or none; no label is needed.
+1. Once a minute (`--poll <seconds>`, or `FORGE_POLL_SECONDS` in `.env`; 5 or more) it looks at the issues of the team that nobody has started. It skips those blocked by an unfinished issue and those assigned to another person. An agent picks the next one that is development work, or none; no label is needed. The agent also checks every blocker with its comments. If one is settled but still open, or does not prevent writing the code, Forge comments on the blocked issue and asks to close the blocker or remove the link. It does neither itself; once you have done it, the issue can be taken.
 2. The planner splits it into tickets. **You do not approve the plan**: without blocking questions Forge publishes it as a comment, moves the issue to In Progress and starts.
 3. Questions come as a comment in the issue. **Reply in the thread of that comment**; a separate comment is not read. Forge continues about a minute after your last reply, and works on other features meanwhile. It asks the same way when tickets fail for good or the product documents change.
 4. A finished feature gets a pull request into `dev` (or the default branch), a comment with the link and the status In Review. Forge never merges it: you review and merge.
@@ -463,7 +463,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `lease.poll_seconds` | 30 | How often a run waiting for such a lease looks again |
 | `accounts.limit_pause_minutes` | 60 | Rest of an account after a limit with no known reset time |
 | `knowledge.check_minutes` | 10 | How often a run looks whether the product documents have changed |
-| `watch.poll_seconds` | 60 | How often `forge watch` looks into Linear |
+| `watch.poll_seconds` | 60 | How often `forge watch` looks into Linear; `FORGE_POLL_SECONDS` in `.env` and the flag `--poll` win over it |
 | `watch.quiet_seconds` | 60 | How long nobody must have added to an answer before it is taken |
 | `watch.retry_minutes` | 15 | The longest pause between tries while something keeps failing |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |

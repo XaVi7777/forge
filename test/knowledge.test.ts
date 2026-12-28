@@ -181,7 +181,7 @@ test("issues to choose from, comments, answers and statuses go through the Linea
     identifier: `MOD-${n}`, title: "T", description: null, url: "u", priorityLabel: "High", project: null, assignee: null, labels: { nodes: [{ name: "Epic" }] },
     inverseRelations: { nodes: [] }, ...over,
   });
-  const by = (n: number, type: string, state: string) => ({ type, issue: { identifier: `MOD-${n}`, state: { type: state } } });
+  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, state: { type: state } } });
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -194,6 +194,7 @@ test("issues to choose from, comments, answers and statuses go through the Linea
         { id: "2", body: "second", createdAt: "2026-12-28T02:00:00Z", user: { id: "x" } }, { id: "3", body: "a bot", createdAt: "2026-12-28T03:00:00Z", user: null },
         { id: "1", body: "first", createdAt: "2026-12-28T01:00:00Z", user: { id: "x" } },
       ] } };
+      if (variables.issues) return { comments: { nodes: [["b", "02"], ["a", "01"]].map(([body, day]) => ({ body, createdAt: `2026-12-${day}`, issue: { id: variables.issues[0] } })) } };
       if (query.includes("comments(")) return { comments: { nodes: comments.filter((c) => c.id === variables.id) } };
       if (query.includes("states")) return { issue: { id: "uuid", team: { states: { nodes: [{ id: "s1", name: "In Progress" }] } } } };
       const nodes = variables.after
@@ -208,7 +209,8 @@ test("issues to choose from, comments, answers and statuses go through the Linea
   const client = linearClient("k", `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
   try {
     const found = await client.candidates("MOD");
-    assert.deepEqual(found.map((c) => [c.id, c.blockedBy, c.taken]), [["MOD-1", ["MOD-8"], false], ["MOD-3", [], true], ["MOD-4", [], false]]);
+    assert.deepEqual(found.map((c) => [c.id, c.blockedBy.map((b) => b.id), c.taken]), [["MOD-1", ["MOD-8"], false], ["MOD-3", [], true], ["MOD-4", [], false]]);
+    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", comments: ["a", "b"] }]);
     await client.comment("MOD-1", "uuid-1", "Hello");
     await client.comment("MOD-1", "uuid-1", "Hello");
     assert.deepEqual(comments, [{ id: "uuid-1", issueId: "MOD-1", body: "Hello" }], "sent once");

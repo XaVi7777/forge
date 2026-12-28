@@ -358,9 +358,9 @@ An agent decides what to say, the orchestrator says it (FR-73). A role result ma
 1. Sends what Linear has not confirmed yet. Nothing else happens until that succeeds.
 2. Goes on with the feature in work: planning, or the run of its epic.
 3. Takes up a feature whose question a human has answered. An answer counts when nobody has added to the thread for a minute (proposed).
-4. Chooses the next feature. The orchestrator drops the issues that are started or finished, blocked by an unfinished one, assigned to somebody other than the owner of the key, or already taken by Forge. The product manager role chooses among the rest, or nothing, and says why. When it chooses nothing, it is not asked again until an issue among them changes.
+4. Chooses the next feature. The orchestrator drops the issues that are started or finished, blocked by an unfinished one, assigned to somebody other than the owner of the key, or already taken by Forge. The product manager role chooses among the rest, or nothing, and says why. When it chooses nothing, it is not asked again until one of the issues, a blocked one included, changes. The same call judges every link of the blocked issues from the texts of both and the comments of the blocker: a blocker that is settled in its comments but still open, or that matters only later, does not prevent writing the code. The log has the reason for each link. Forge then comments on the blocked issue, once for a link, why that is so and asks to close the blocker or remove the link. It never removes a link and never starts a blocked issue; when people do that, the issue is a candidate like any other.
 
-If there was nothing to do, it looks again in a minute (proposed). After a failure the pause doubles up to 15 minutes (proposed).
+If there was nothing to do, it looks again in a minute (proposed; `--poll`, `FORGE_POLL_SECONDS` in `.env` or `watch.poll_seconds` in the settings, in this order). After a failure the pause doubles up to 15 minutes (proposed).
 
 | What happens | In the feature | Continues |
 |---|---|---|

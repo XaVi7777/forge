@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentResult } from "../src/adapter.ts";
-import { loadProfile, loadRole, loadSettings } from "../src/config.ts";
+import { loadProfile, loadRole, loadSettings, pollSeconds } from "../src/config.ts";
 import type { Candidate, Reply } from "../src/linear.ts";
 import type { RunSummary } from "../src/orchestrator.ts";
 import { createPlanner, type Plan } from "../src/planner.ts";
@@ -11,13 +11,14 @@ import { answer, fakeAdapter, fixture } from "./helpers.ts";
 const issue = (id: string, over: Partial<Candidate> = {}): Candidate => ({
   id, title: `Title ${id}`, description: `Text ${id}`, url: "u", priority: "High", project: null, labels: [], taken: false, blockedBy: [], ...over,
 });
+type Choice = { feature: string | null; reason: string; links: { feature: string; blocker: string; blocks: boolean; reason: string; comment: string }[] };
 const plan = (keys: string[], blocking: string[] = []): Plan => ({
   summary: "s", assumptions: [], out_of_scope: ["No PIN"], questions: blocking.map((text) => ({ text, blocking: true })),
   tickets: keys.map((key) => ({ key, title: `Do ${key}`, repo: "app", area: "backend", depends_on: [], documents: [], description: "d", acceptance: ["works"] })),
 });
 
 /** A watcher over a Linear the test edits. `answers`: what the product manager and the planner say, in turn. */
-async function watching(issues: Candidate[], answers: (string | null | Plan)[], work: (call: number) => string = (n) => `ok ${n}`) {
+async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`) {
   const f = await fixture([]);
   const pool = (await f.accounts(["a"])).open();
   const linear = { issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], down: false };
@@ -74,10 +75,11 @@ async function watching(issues: Candidate[], answers: (string | null | Plan)[], 
 }
 
 test("a feature goes from Linear to a delivered epic by itself, and the next one follows", async () => {
-  const w = await watching([issue("MOD-1", { blockedBy: ["MOD-9"] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
+  const w = await watching([issue("MOD-1", { blockedBy: [{ id: "MOD-9", title: "Hosting", description: "", comments: [] }] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
   assert.equal(await w.open().step(), true);
   assert.match(w.tasks[0]!, /^product-manager[\s\S]*MOD-3[\s\S]*MOD-4/);
-  assert.doesNotMatch(w.tasks[0]!, /MOD-1|MOD-2/, "blocked, or somebody else's");
+  assert.match(w.tasks[0]!, /## Blocked issues[\s\S]*MOD-1[\s\S]*## What blocks them[\s\S]*MOD-9: Hosting/);
+  assert.doesNotMatch(w.tasks[0]!, /MOD-2/, "somebody else's");
   assert.deepEqual(w.linear.moves, ["MOD-3 In Progress"]);
   assert.match(w.linear.comments[0]!.body, /Do a/);
   assert.match(w.linear.comments[0]!.body, /\[removed\]/, "a key never reaches Linear");
@@ -176,4 +178,31 @@ test("a failure before the plan neither chooses again nor loses the answer", asy
   await w.open().step();
   assert.match(w.tasks.at(-1)!, /better-auth/);
   assert.deepEqual(w.linear.moves, ["MOD-3 In Progress"]);
+});
+
+test("a link that does not really block is pointed out once, and the issue waits until people remove it", async () => {
+  const blockedBy = ["MOD-22", "MOD-23"].map((id) => ({ id, title: "T", description: "", comments: ["The server is ready"] }));
+  const doubt = (feature: string, blocker: string, blocks = false) => ({ feature, blocker, blocks, reason: "r", comment: `Remove ${blocker}, No PIN` });
+  const none: Choice = { feature: "MOD-26", reason: "r", links: [doubt("MOD-26", "MOD-22"), doubt("MOD-26", "MOD-23", true), doubt("MOD-26", "MOD-99"), doubt("MOD-5", "MOD-22")] };
+  const w = await watching([issue("MOD-26", { blockedBy })], [none, none, "MOD-26", plan(["a"])]);
+  const watcher = w.open();
+  assert.equal(await watcher.step(), false, "a blocked issue is never started, whatever the agent says");
+  assert.match(w.tasks[0]!, /The server is ready/);
+  assert.deepEqual(w.linear.comments.map((c) => [c.issue, c.body]), [["MOD-26", "Remove MOD-22, [removed]"]]);
+  assert.equal(await watcher.step(), false);
+  assert.equal(w.tasks.length, 1, "nothing changed, nothing to judge");
+
+  w.linear.issues = [issue("MOD-26", { blockedBy, description: "new" })];
+  await w.open().step();
+  assert.equal(w.linear.comments.length, 1);
+  w.linear.issues = [issue("MOD-26")];
+  await watcher.step(); // the older process has its own memory; the link is gone for it as well
+  assert.deepEqual(w.linear.moves, ["MOD-26 In Progress"]);
+});
+
+test("the polling interval comes from the flag, the variable or the settings", () => {
+  assert.equal(pollSeconds(undefined, undefined, 60), 60);
+  assert.equal(pollSeconds(undefined, "30", 60), 30);
+  assert.equal(pollSeconds("10", "30", 60), 10);
+  for (const bad of ["0", "4", "1.5", "fast", ""]) assert.throws(() => pollSeconds(bad, "30", 60), /5 or more/);
 });

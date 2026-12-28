@@ -48,6 +48,15 @@ async function yaml<T>(path: string): Promise<T> {
   return parse(await readFile(path, "utf8")) as T;
 }
 
+/** How often `forge watch` looks into Linear, in seconds: the flag, or else the variable, or else the settings. */
+export function pollSeconds(flag: string | undefined, variable: string | undefined, setting: number): number {
+  const text = flag ?? variable;
+  if (text === undefined) return setting;
+  // More often than this could use up Linear's hourly limit of requests.
+  if (!/^\d+$/.test(text) || Number(text) < 5) throw new Error(`The polling interval must be a whole number of seconds, 5 or more, not "${text}"`);
+  return Number(text);
+}
+
 export const loadSettings = () => yaml<Settings>(join(platformRoot, "config", "settings.yaml"));
 export async function loadRole(id: string): Promise<RoleSpec> {
   const role = await yaml<Omit<RoleSpec, "output_schema"> & { output_schema?: string }>(join(platformRoot, "roles", `${id}.yaml`));
