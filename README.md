@@ -75,7 +75,7 @@ flowchart LR
 | Gate or part | State |
 |---|---|
 | 1. Input audit | Not built (stage 3) |
-| 2. Plan | Not built (stage 3). Tickets are written by hand as a plan file and loaded into beads |
+| 2. Plan | **Works in part**: the planner splits one Linear feature into tickets, Forge checks the plan, a human approves it. No plan reviewer, Gherkin scenarios, contracts or data model yet (stage 3). Tried with a real agent on one feature (2026-12-28) |
 | 3. Scaffold | Not built (stage 3) |
 | 4. E2e before code | Not built (stage 3) |
 | 5. Ticket | **Works.** Executor in a container, then the project's own check commands |
@@ -102,12 +102,13 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Tracker | Tickets and dependencies in beads. Only the orchestrator writes to it | `src/tracker.ts` |
 | Workspace | Git: a clone per repository, a worktree and branch per ticket, the merge queue | `src/workspace.ts` |
 | Gates | The ticket gate (project check commands) and the verifier's verdict | `src/gate.ts`, `src/verifier.ts` |
+| Planner | Turns a Linear feature into a plan, checks it, writes the approved one to beads | `src/planner.ts` |
 | Knowledge base | The product documents of each role: reads them, keeps a snapshot, notices changes | `src/knowledge.ts`, `src/linear.ts` |
 | Journal | Every agent call and gate result in SQLite | `src/journal.ts` |
 | Roles | Executor and verifier described as data: goal, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
 
-Planned and not built yet: the other six roles (researcher, architect-planner, plan reviewer, QA, analysis agent, product manager), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
+Planned and not built yet: the other five roles (researcher, plan reviewer, QA, analysis agent, product manager), Linear for features, statuses and questions to people, and the layered rules, skills and pitfalls with the self-improvement loops.
 
 These repositories and folders take part in a run:
 
@@ -269,6 +270,20 @@ bd create --graph ~/toy/plan.json --json
 
 The answer lists the real ids, for example `"epic": "toy-hxn"`. `bd swarm validate <epic id>` checks the graph for cycles.
 
+**Or let Forge write the tickets.** If the feature is an issue in Linear, the planner splits it into tickets. It reads the feature, the product documents given to the role `planner` in `product.yaml` ([Product documents](#product-documents)) and the code, and needs `LINEAR_API_KEY` ([Keys](#keys)):
+
+```
+npm run forge -- plan --service ~/toy/service --data ~/forge-data --feature TOY-1
+npm run forge -- plan --service ~/toy/service --data ~/forge-data --feature TOY-1 --remarks "No export to Excel in this feature"
+npm run forge -- plan --service ~/toy/service --data ~/forge-data --feature TOY-1 --approve
+```
+
+1. The first command prints the plan: questions, what is left out, assumptions, tickets with acceptance criteria. It is one call of the `strong` model, more if Forge finds mistakes in the plan and sends it back. Nothing is written to beads.
+2. `--remarks` answers the questions or asks for changes, as many times as needed. Every remark stays in force.
+3. `--approve` creates the epic with its tickets in beads and prints its id for the next step. A plan with a blocking question cannot be approved, and a feature gets one epic only.
+
+The last plan is in `plans/` of the data folder. Read it before approving: agents build what the tickets say.
+
 ### 6. Run
 
 ```
@@ -356,6 +371,7 @@ Everything a run produces is in the data folder:
     state.json          which accounts are paused or rejected (no tokens inside)
   .env                  all keys: account tokens and Linear, permissions 600
   knowledge/<epic id>/  the product documents this epic works from
+  plans/                the last plan of every feature, as Markdown and JSON
   repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
   worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
   logs/                 the raw output of every agent call
@@ -578,6 +594,7 @@ V1 is trialled on the "Modul Steel" project, an ERP on React + Next.js and NestJ
 | 1 | Orchestrator skeleton: one executor, ticket gate, event journal, restart recovery | One ticket closes by itself | Done |
 | 2 | Verifier, merge queue, parallel agents, account pool | 10 tickets in parallel | Built; tried on 4 tickets with a real agent |
 | 2a | Knowledge base (ADR, PRD, contracts) from Linear and the service repository | Agents work from the product documents | Built; tried on 2 tickets with a real agent |
+| 2c | The planner: from a feature in Linear to approved tickets | Forge writes the tickets, a human approves them | Built; tried on one feature with a real agent |
 | 2b | Agents post in Linear: comments, questions, blocks, statuses | A human follows a run from Linear | Next |
 | 3 | Planning roles, Gherkin, scaffold, e2e before code | From documents to an approved plan | |
 | 4 | Linear: start from a feature, summaries, commands; budgets | Control run A | |

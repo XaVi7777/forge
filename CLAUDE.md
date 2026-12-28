@@ -2,17 +2,19 @@
 
 Platform for autonomous software development: an orchestrator drives AI agents through a ten-gate pipeline from PRD to pull requests. This repository is the **platform repository**.
 
-State: build stage 2 of design 12.3 is built (release 0.2.1), and stage 2a (knowledge base) on `dev`; stage 2b (posts of agents in Linear) is next. Update this paragraph when that changes.
+State: build stage 2 of design 12.3 is built (release 0.2.1), and stages 2a (knowledge base) and 2c (planner) on `dev`; stage 2b (posts of agents in Linear) is next. Update this paragraph when that changes.
 
 - Works: several tickets at a time (`limits.parallel`), each through the executor, the ticket gate (gate 5), the verifier (gate 6) and the merge queue (gate 7), one commit per ticket; event journal; restart recovery through beads leases; a Docker sandbox with a network allowlist (design 12.1); an account pool that waits for limit resets (design 11.2, section 5); one orchestrator per data folder; product documents from Linear or the service repository as agent input (design 9.1).
 - Verified with a real agent (2026-12-22): a four-ticket epic, every ticket closed on the first attempt; on Windows 11 with Docker Desktop (2026-12-25), a three-ticket epic with the same result, and (2026-12-28) two tickets whose answers were only in ADRs from Linear: agents opened just the ADR each ticket needed, by its `doc:` label or by the index. Returns, verifier rejections, merge conflicts, limit pauses, restarts and a change of documents during a run are verified only by tests with a scripted agent.
-- Not built: planning, posts to Linear, push to a remote and pull requests, branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, rules and pitfalls as agent input, product secrets, per-agent databases and ports.
+- `forge plan` splits a Linear feature into tickets and writes them to beads after a human approves (design section 6); run with a real agent on one feature (2026-12-28), that plan was not yet implemented.
+- Not built: input audit, plan reviewer, Gherkin scenarios, scaffold, posts to Linear, push to a remote and pull requests, branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, rules and pitfalls as agent input, product secrets, per-agent databases and ports.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
 ## Layout
 
 - `src/orchestrator.ts` — the outer loop. `src/tracker.ts` (beads), `src/workspace.ts` (git), `src/gate.ts`, `src/verifier.ts` (verdict), `src/journal.ts` (SQLite), `src/sandbox.ts` (Docker), `src/lock.ts` (one orchestrator per data folder).
+- `src/planner.ts` — `forge plan`: a feature into an approved epic.
 - `src/knowledge.ts` — the product documents of each role. `src/linear.ts` — the Linear API. `src/env.ts` — keys from `.env` of the data folder; `.env.example` lists them.
 - `src/accounts.ts` — the account pool. `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
 - `config/settings.yaml` — limits, account pool pause, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `schemas/` — role result schemas.

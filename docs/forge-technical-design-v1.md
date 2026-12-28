@@ -208,6 +208,8 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | 9 | Acceptance | The set of linked PRs and the run report | Human | Remarks become tickets |
 | 10 | Release | Release branch, merge into `main`, tag | Human | Outside V1 |
 
+Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then a human decides: remarks make a new plan (all earlier remarks stay in force), approval makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be approved. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3; the questions reach the human in the terminal, and in Linear once posts are built (stage 2b).
+
 A gate result is always a machine-readable record: gate, verdict, reason code, link to the evidence (log, test report). Reason codes form a closed dictionary in the platform repository, for example `BUILD_FAIL`, `TYPE_ERROR`, `LINT`, `UNIT_FAIL`, `E2E_FAIL`, `COVERAGE_LOW`, `MUTATION_LOW`, `TEST_WEAKENED`, `OUT_OF_SCOPE_PATH`, `CONTRACT_BREAK`, `INVARIANT_VIOLATION`, `MIGRATION_FAIL`, `SECRET_FOUND`, `CRITERIA_NOT_MET`, `MERGE_CONFLICT`, `BUDGET_EXCEEDED`, `SPEC_CONTRADICTION`, `AGENT_CRASH`, `LIMIT_HIT`. A new code is added through the slow loop.
 
 Gate 6 outcomes. Only a verdict in the fixed format (11.3) that names the ticket and says "accepted" passes the gate. A rejection carries one of the reason codes listed in the verifier's output schema (`schemas/verifier-verdict.json`; a subset of the dictionary: `CRITERIA_NOT_MET`, `TEST_WEAKENED`, `SECRET_FOUND`, proposed); the ticket becomes Returned, the attempt counter is incremented and the findings are saved as evidence for the executor's next attempt. A verifier call that gives no valid verdict (agent crash, timeout, a result that does not match the schema, a reason code outside the schema) is never an acceptance and is not an attempt, because the executor's work was not judged: the gate result is a failure with `AGENT_CRASH` (`BUDGET_EXCEEDED` for a timeout), the ticket stays In review and is verified again without the executor, and such calls are counted together with agent crashes, so after 3 in a row (proposed) the ticket goes to Blocked. An account limit during verification leaves the ticket In review; it is verified on another account, or after the wait for a reset (section 5). A ticket found In review on start is verified again from its committed ticket branch; it is never merged without a verdict. The verifier has read-only tools, and the orchestrator resets the working folder and the ticket branch to the verified commit after every verifier call, so nothing the verifier changes can reach the epic branch. The diff is given to the verifier as a file in its working folder (`.forge-review.diff`), not inside the task, because a task has a size limit; the file is removed with that reset and never committed. The diff holds the ticket's own changes: from the point where the ticket branch last met the epic branch.
@@ -566,7 +568,8 @@ Result of the beads check (2026-12-18, beads 1.4.0, local test with a bare git r
 | 2 | Verifier, merge queue, branch protection, parallel agents, account pool with a pause on limits | 10 tickets in parallel into an epic branch |
 | 2a | Knowledge base from Linear and the service repository, read only (9.1) | Agents work from the product's ADRs; a changed document stops the run with a question |
 | 2b | Posts of agents in Linear: comments, questions, blocks, statuses; the product manager role (9.2) | A human follows and unblocks a run from the Linear feature |
-| 3 | Researcher, planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
+| 2c | The planner on its own: a Linear feature into tickets, approved by a human (6, "Gate 2 today") | Forge writes the tickets of an epic |
+| 3 | Researcher, the rest of the planner, plan reviewer, Gherkin, scaffold from a template, e2e before code | From documents to an approved plan and a green scaffold |
 | 4 | Linear: start from a feature status, daily summaries, commands; budgets | **Stage A run** (10-20 tickets, one repository) |
 | 5 | Several repositories, contracts, manifest, QA in a browser, mutation and invariant gates, fast pitfall loop | **Stage B run** (40-60 tickets, frontend and backend) |
 | 6 | Reference tasks from stage A, slow loop, pitfall reminders, hardening from stage B findings | **Stage C run** (100-150 tickets, 3-4 days) |
@@ -588,6 +591,10 @@ Decisions of 2026-12-25:
 
 - Agents do not receive an ADR that is not accepted.
 - The feature in Linear is led by a separate role, the product manager.
+
+Decisions of 2026-12-28:
+
+- Forge writes the tickets of an epic itself, so the planner is built before the rest of stage 3 and before stage 2b (stage 2c). It is a separate role on the `strong` tier.
 
 ## 13. Open questions
 

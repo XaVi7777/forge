@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { exec } from "./exec.ts";
 
 export interface Ticket {
@@ -8,6 +11,15 @@ export interface Ticket {
   status: string;
   labels: string[];
   metadata: Record<string, unknown>;
+}
+
+/** An epic to create with all its tickets; `key` and `dependsOn` hold only inside it. */
+export interface NewEpic {
+  /** The feature in Linear, the only link between the two (FR-6). */
+  feature: string;
+  title: string;
+  description: string;
+  tickets: { key: string; title: string; description: string; acceptance: string; labels: string[]; dependsOn: string[] }[];
 }
 
 /** The ticket tracker as the orchestrator sees it. The orchestrator is its only writer (FR-9). */
@@ -34,6 +46,10 @@ export interface Tracker {
   /** Merges the patch into the ticket metadata. */
   setMetadata(id: string, patch: Record<string, unknown>): Promise<void>;
   close(id: string, reason: string): Promise<void>;
+  /** The epic of a Linear feature, closed ones included. */
+  epicOf(feature: string): Promise<string | undefined>;
+  /** Creates the epic and its tickets, all or nothing. Returns the id of the epic. */
+  createEpic(epic: NewEpic): Promise<string>;
 }
 
 /** Statuses beads does not have built in (design section 5). `wip` keeps them out of the ready list. */
@@ -102,6 +118,28 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
     },
     async close(id, reason) {
       await ok(["close", id, "--reason", reason]);
+    },
+    async epicOf(feature) {
+      const rows = JSON.parse(await ok(["list", "--type", "epic", "--metadata-field", `feature=${feature}`, "--all", "--limit", "0", "--json"]));
+      return rows[0]?.id;
+    },
+    async createEpic(epic) {
+      const graph = {
+        nodes: [
+          { key: "", title: epic.title, type: "epic", description: epic.description, metadata: { feature: epic.feature } },
+          ...epic.tickets.map((t) => ({
+            key: t.key, title: t.title, type: "task", parent_key: "", description: t.description, acceptance_criteria: t.acceptance, labels: t.labels,
+          })),
+        ].map((n) => ({ ...n, key: `n:${n.key}`, ...("parent_key" in n ? { parent_key: "n:" } : {}) })),
+        edges: epic.tickets.flatMap((t) => t.dependsOn.map((d) => ({ from_key: `n:${t.key}`, to_key: `n:${d}`, type: "blocks" }))),
+      };
+      const tmp = await mkdtemp(join(tmpdir(), "forge-plan-"));
+      try {
+        await writeFile(join(tmp, "plan.json"), JSON.stringify(graph));
+        return JSON.parse(await ok(["create", "--graph", join(tmp, "plan.json"), "--json"])).ids["n:"];
+      } finally {
+        await rm(tmp, { recursive: true, force: true });
+      }
     },
   };
 }

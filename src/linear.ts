@@ -14,7 +14,18 @@ export interface LinearDocument {
   updatedAt: string;
 }
 
+/** What a human asks for: a Linear issue (FR-6). */
+export interface Feature {
+  /** The identifier people use, such as MOD-27. */
+  id: string;
+  title: string;
+  /** Markdown. */
+  description: string;
+  url: string;
+}
+
 export interface LinearClient {
+  feature(id: string): Promise<Feature>;
   documents(query: LinearQuery): Promise<LinearDocument[]>;
 }
 
@@ -24,6 +35,8 @@ const DOCUMENTS = `query ($filter: DocumentFilter!, $after: String) {
     pageInfo { hasNextPage endCursor }
   }
 }`;
+
+const FEATURE = `query ($id: String!) { issue(id: $id) { identifier title description url } }`;
 
 /** Linear over its GraphQL API with a personal API key. Errors never contain the key (NFR-6). */
 export function linearClient(apiKey: string, url = "https://api.linear.app/graphql"): LinearClient {
@@ -52,6 +65,10 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
   }
 
   return {
+    async feature(id) {
+      const { identifier, title, description, url } = (await request(FEATURE, { id })).issue;
+      return { id: identifier, title, description: description ?? "", url };
+    },
     async documents(q) {
       const filter = {
         ...(q.document ? { id: { eq: q.document } } : {}),

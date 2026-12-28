@@ -52,7 +52,7 @@ export interface KnowledgeOptions {
   dir: string;
   serviceDir: string;
   /** Called only if a source is in Linear. */
-  linear: () => LinearClient;
+  linear: () => Pick<LinearClient, "documents">;
   /** A human's answer to a change: take the new versions, or go on with the snapshot. */
   decision?: "accept" | "keep";
   log?: (message: string) => void;
