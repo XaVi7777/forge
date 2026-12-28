@@ -16,7 +16,7 @@ import { gitWorkspace } from "../src/workspace.ts";
 export interface PlanTicket {
   key: string;
   title: string;
-  blockedBy?: string[];
+  blockedBy?: string[]; labels?: string[];
   acceptance?: string;
 }
 
@@ -52,7 +52,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
   const plan = {
     nodes: [
       { key: "epic", title: "Epic", type: "epic" },
-      ...tickets.map((t) => ({ key: t.key, title: t.title, type: "task", parent_key: "epic", labels: ["repo:app"] })),
+      ...tickets.map((t) => ({ key: t.key, title: t.title, type: "task", parent_key: "epic", labels: ["repo:app", ...(t.labels ?? [])] })),
     ],
     edges: tickets.flatMap((t) => (t.blockedBy ?? []).map((b) => ({ from_key: t.key, to_key: b, type: "blocks" }))),
   };

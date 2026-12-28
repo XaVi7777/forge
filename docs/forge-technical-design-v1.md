@@ -63,7 +63,7 @@ Rules for working with several repositories:
 | Role | What it does | Input | Output | Cannot |
 |---|---|---|---|---|
 | Researcher | Audits the PRD, specification and mockups, cross-checks them, explores the stack | Input documents | Audit report, list of contradictions and questions | Write code or tickets |
-| Architect-planner | Data model, contracts, splitting the epic into tickets with dependencies and area labels | Audit report, documents | Plan as data (tickets with dependencies and area labels), Gherkin scenarios, contracts, invariants | Write product code or write to beads |
+| Architect-planner | Data model, contracts, splitting the epic into tickets with dependencies and area labels | Audit report, documents | Plan as data (tickets with dependencies, area labels and the knowledge base documents each one needs), Gherkin scenarios, contracts, invariants | Write product code or write to beads |
 | Plan reviewer | Checks the plan for completeness, ticket size, dependency cycles, scenario coverage | Plan | Remarks or approval | Edit the plan itself |
 | QA | Writes e2e tests from scenarios before code; at the epic gate tests the assembled product in a browser | Scenarios, contracts, the running stand | E2e tests, report, bugs as data (reproduction steps, severity, evidence) | Edit product code or scenarios, write to beads |
 | Executor | Writes the code and unit tests of one ticket | Ticket, scenarios, rules, pitfalls | Ticket branch and report | Edit scenarios, e2e, rules, other repositories |
@@ -198,7 +198,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | # | Gate | Checks | Who decides | On failure |
 |---|---|---|---|---|
 | 1 | Input | Completeness of input per the specification table, consistency of the PRD and the specification, mockups cover the screens | Researcher, then the orchestrator by the checklist | Questions to Linear with tags; the run does not start |
-| 2 | Plan | Every requirement is covered by a scenario, every scenario by tickets; no dependency cycles; ticket size within the limit; data model and invariants are present | Plan reviewer, then a human | Back to the planner with remarks |
+| 2 | Plan | Every requirement is covered by a scenario, every scenario by tickets; every document a ticket names exists; no dependency cycles; ticket size within the limit; data model and invariants are present | Plan reviewer, then a human | Back to the planner with remarks |
 | 3 | Scaffold | Every profile command runs and passes; one end-to-end test is green; CI is green | Orchestrator | Scaffold tickets are returned |
 | 4 | E2e before code | Each scenario of the feature has a test; the tests fail before implementation for the expected reason | Orchestrator | Feature tickets do not start |
 | 5 | Ticket | Build, types, lint, format, unit tests, coverage, mutation on changed lines, secret scan, no weakened tests, changes within allowed paths | Orchestrator, automatically | Returned with a reason code |
@@ -320,7 +320,7 @@ The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one
 
 - **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or gives no document, the run does not start.
 - **Accepted documents only.** A source may name the text its documents must begin with (`starts_with`), for example `**Status:** accepted`. A document that begins differently is not given to agents, and the log names it. One that becomes accepted or stops being accepted during a run is a change like any other.
-- **Delivery.** Agents see the documents of their role as files in a separate read-only mount (12.1), with an index of titles; the task names only the index, so the context stays short (NFR-9). The files are outside the worktree, so they cannot be edited or get into a commit.
+- **Delivery.** Agents see the documents of their role as files in a separate read-only mount (12.1), with an index of titles and a line on what each is about: its `**Summary:**` line, or the beginning of its first paragraph. The task names the documents of the ticket (11.4) that the role gets, or only the index if there are none, so the context stays short (NFR-9) however many documents the product has. A ticket that names a document agents cannot get stops the run before any agent call. The files are outside the worktree, so they cannot be edited or get into a commit.
 - **Versions.** For every document the event journal records the id, the title, `updatedAt` and a hash of the text for the run. A change is a different hash, or a document added to or gone from a source; a new `updatedAt` with the same text is not a change.
 - **Change during a run (FR-8).** The orchestrator compares the sources with the snapshot on start and every 10 minutes (proposed). On a change it starts no new agent call and no merge for the affected tickets and asks a human: accept the new version or keep the old one for this epic. Affected are the tickets that name the document in their `Documents` field (11.4); a ticket without that field counts as affected by every document its roles receive. Closed tickets are not redone; the question says how many were closed on the old version. A check that fails because Linear is unreachable is logged and repeated, and the run goes on with the snapshot.
 - **Before questions in Linear are built** (stage 2b, 12.3), a change concerns the whole epic: agents at work finish, nothing new starts, and the run ends with the outcome `knowledge_changed` and the list of documents; the human answers by starting the run again with `--knowledge accept` or `--knowledge keep`.
@@ -508,7 +508,7 @@ Area:         backend
 Depends on:   bd-120 (contract), bd-133
 Scenarios:    SC-0142, SC-0143
 Modules:      apps/api/src/orders/**
-Documents:    ADR-0003, ADR-0005 (knowledge base, 9.1; optional)
+Documents:    ADR-0003, ADR-0005 (knowledge base, 9.1; optional; labels doc:<name>)
 Description:  what to do and why, links to the specification sections
 Done when:    scenarios pass; ticket DoD
 Budget:       60 min
