@@ -353,13 +353,24 @@ npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
 ```
 
 1. Once a minute (`--poll <seconds>`, or `FORGE_POLL_SECONDS` in `.env`; 5 or more) it looks at the issues of the team that nobody has started. It skips those blocked by an unfinished issue and those assigned to another person. An agent picks the next one that is development work, or none; no label is needed. The agent also judges every blocker with its comments. If a feature could start but for a blocker, Forge acts on the blocked issue: a settled blocker - it asks to close it or remove the link; a decision of the team - it proposes a solution; an answer of the customer - it creates an issue to them. It never removes a link itself.
-2. The planner splits it into tickets. **You do not approve the plan**: without blocking questions Forge publishes it as a comment, moves the issue to In Progress and starts.
+2. The planner splits it into tickets. **You do not approve the plan**: without blocking questions Forge publishes it as a comment and starts. The issue is In Progress from the moment Forge chose it, also while it waits for answers.
 3. Questions come as a comment in the issue. **Reply in the thread of that comment**; a separate comment is not read. Forge continues about a minute after your last reply, and works on other features meanwhile. A question only the customer can answer becomes an issue of its own, assigned to the person of its area: write the answer there as a comment and close it. Forge asks the same way when tickets fail for good or the product documents change.
 4. When all tickets are closed, Forge checks the feature as a whole ([below](#what-happens-to-a-ticket)) and fixes what it finds. Then **it merges it into `dev` without you**, through a pull request, once the workflows of the repository are green, and moves the issue to Done. `main` is never touched. If a workflow fails or there is no `dev`, the pull request waits for you and the issue is In Review.
 
 To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one.
 
 Stop it with Ctrl+C and start it with the same command; it continues where it was. The computer must stay on. Every feature spends your subscription limit; when all accounts are at their limits, Forge waits.
+
+#### On two computers
+
+Several Forges can share one Linear team and one repository. They divide the features themselves: the first to comment on an issue takes it. On the second computer:
+
+1. Do the [installation](#installation), the same version as on the first.
+2. Make its own service repository: follow [step 3](#3-create-the-product-service-repository) with another prefix after `-p`, because branches are named by it, then copy `product.yaml` and `owners.yaml` from the first. Do not copy `.beads`.
+3. Make its own data folder with its own `.env`. `LINEAR_API_KEY` and `GITHUB_TOKEN` may belong to the same person; for `ACCOUNT_TOKEN_<id>` run `claude setup-token` there. With another Claude account each Forge has its own limit; with the same one they share it.
+4. Start `forge watch`. Never copy a data folder between computers: both would believe they own the same features.
+
+A feature stays with the Forge that took it, so its answers and its restart need that computer.
 
 ## What happens to a ticket
 
