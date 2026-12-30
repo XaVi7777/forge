@@ -10,7 +10,7 @@ import { answer, fakeAdapter, fixture } from "./helpers.ts";
 const finding = (title: string, blocking: boolean) => ({ title, blocking, file: "answer.txt", description: `Because ${title}`, acceptance: ["it is fixed"] });
 const found = (...findings: object[]) => ({ resultJson: { summary: "s", findings } });
 
-test("tickets go straight to the merge queue; what the reviewers find becomes tickets until the epic is clean", async () => {
+test("tickets go straight to the merge queue; everything the reviewers find becomes tickets until the rounds are used up", async () => {
   const fx = await fixture([{ key: "a", title: "Answer", acceptance: "answer.txt says ok" }]);
   const diffs: string[] = [];
   const agent = fakeAdapter(
@@ -23,19 +23,20 @@ test("tickets go straight to the merge queue; what the reviewers find becomes ti
     },
   );
   const summary = await fx.complete(agent);
-  assert.deepEqual(summary, { closed: 2, blocked: 0, stopped: "idle", accepted: true, remarks: ["Nicer text (answer.txt)"] });
+  assert.deepEqual(summary, { closed: 3, blocked: 0, stopped: "idle", accepted: true, remarks: ["Nicer text (answer.txt): Because Nicer text"] }, "small remarks never hold an epic for good");
   assert.equal(agent.reviews.length, 0, "no verifier per ticket");
-  assert.deepEqual(agent.epicReviews.map((r) => r.role.id).sort(), ["epic-verifier", "epic-verifier", "security-reviewer", "security-reviewer"]);
+  assert.deepEqual(agent.epicReviews.map((r) => r.role.id).sort(), [...Array(3).fill("epic-verifier"), ...Array(3).fill("security-reviewer")]);
   assert.match(agent.epicReviews[0]!.task, /Ticket: Answer[\s\S]*answer\.txt says ok/);
   assert.match(diffs[0]!, /\+ok 1/);
-  assert.match(agent.requests[1]!.task, /Close the hole[\s\S]*Because Close the hole[\s\S]*it is fixed/);
+  assert.match(agent.requests[1]!.task, /Close the hole[\s\S]*Because Close the hole[\s\S]*Old remark[\s\S]*it is fixed/);
+  assert.match(agent.requests[2]!.task, /Because Nicer text/, "a remark alone is fixed too");
   assert.deepEqual(fx.journal.gateResults(fx.ids.a!).map((g) => g.gate), [7], "one run of the ticket gate");
-  assert.deepEqual(fx.journal.gateResults(fx.ids.epic!).map((g) => `${g.gate} ${g.verdict}`).sort(), ["8 fail", ...Array(5).fill("8 pass")]);
+  assert.deepEqual(fx.journal.gateResults(fx.ids.epic!).map((g) => `${g.gate} ${g.verdict}`).sort(), ["8 fail", ...Array(8).fill("8 pass")]);
 
   const again = await fx.complete(agent);
   assert.equal(again.accepted, true);
   assert.deepEqual(again.remarks, summary.remarks, "remarks survive a restart");
-  assert.equal(agent.epicReviews.length, 4, "a checked commit is not checked again");
+  assert.equal(agent.epicReviews.length, 6, "a checked commit is not checked again");
 });
 
 test("when the rounds are used up the findings wait for a human as blocked tickets", async () => {
