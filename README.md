@@ -588,7 +588,7 @@ knowledge:
 
 Sources in Linear need `LINEAR_API_KEY`: see [Keys](#keys).
 
-**When a document changes.** The first run of an epic saves a copy of the documents, and agents work from that copy. Forge compares it with the sources at the start and every `knowledge.check_minutes`. On a change, agents at work finish, nothing new starts, and the run ends with `Stopped (knowledge_changed)` and a list of what changed. Then run the same command again with one of:
+**When a document changes.** The first run of an epic saves a copy of the documents, and agents work from that copy. Forge compares it with the sources at the start and every `knowledge.check_minutes`. On a change, agents at work finish, nothing new starts, and the run ends with `Stopped (knowledge_changed)` and a list of what changed. `forge watch` takes the new versions by itself, says so in the feature and goes on; the finished epic is checked against them. With `forge run`, run the same command again with one of:
 
 - `--knowledge accept` — go on with the new versions. Closed tickets are not redone.
 - `--knowledge keep` — finish this epic on the old versions. A later change is asked about again.
