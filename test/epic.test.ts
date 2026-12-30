@@ -22,7 +22,7 @@ test("tickets go straight to the merge queue; everything the reviewers find beco
       return req.role.id === "security-reviewer" ? found(finding("Close the hole", true), finding("Old remark", false)) : found();
     },
   );
-  const summary = await fx.complete(agent);
+  const summary = await fx.complete(agent, { epic_rounds: 3 });
   assert.deepEqual(summary, { closed: 3, blocked: 0, stopped: "idle", accepted: true, remarks: ["Nicer text (answer.txt): Because Nicer text"] }, "small remarks never hold an epic for good");
   assert.equal(agent.reviews.length, 0, "no verifier per ticket");
   assert.deepEqual(agent.epicReviews.map((r) => r.role.id).sort(), [...Array(3).fill("epic-verifier"), ...Array(3).fill("security-reviewer")]);
@@ -68,8 +68,17 @@ test("a red check of the whole epic is fixed before the review, and a change of 
   const fx = await fixture([{ key: "a", title: "Answer" }]);
   const lint = "test ! -f broken.txt";
   await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt", lint: "${lint}" }\n`);
+  const commit = async () => {
+    await execOk("git", ["add", "-A"], { cwd: fx.code });
+    await execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "human"], { cwd: fx.code });
+  };
   const agent = fakeAdapter(async (req, call) => {
-    if (call === 1) return answer(req, "ok"), writeFile(join(req.workdir, "broken.txt"), "");
+    if (call === 1) {
+      // Meanwhile a human breaks `dev`: the ticket itself is fine.
+      await writeFile(join(fx.code, "broken.txt"), "");
+      await commit();
+      return answer(req, "ok");
+    }
     await execOk("git", ["rm", "-q", "-f", "broken.txt"], { cwd: req.workdir });
   });
   assert.equal((await fx.complete(agent)).accepted, true);
@@ -77,12 +86,23 @@ test("a red check of the whole epic is fixed before the review, and a change of 
   assert.equal(agent.epicReviews.length, 2, "nothing is reviewed while the checks are red");
 
   await writeFile(join(fx.code, "other.txt"), "by a human\n");
-  await execOk("git", ["add", "-A"], { cwd: fx.code });
-  await execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "human"], { cwd: fx.code });
+  await commit();
   assert.equal((await fx.complete(agent)).accepted, true);
   assert.equal(agent.epicReviews.length, 4);
   assert.ok(existsSync(join(agent.epicReviews[3]!.workdir, "other.txt")), "the check sees dev as it is now");
   assert.equal(existsSync(join(agent.epicReviews[3]!.workdir, DIFF_FILE)), false);
+});
+
+test("a ticket that breaks the linter goes back before it reaches the epic branch", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt", lint: "test ! -f broken.txt" }\n`);
+  const agent = fakeAdapter(async (req, call) => {
+    await answer(req, "ok");
+    if (call === 1) await writeFile(join(req.workdir, "broken.txt"), "");
+    else await rm(join(req.workdir, "broken.txt"));
+  });
+  assert.equal((await fx.complete(agent)).closed, 1);
+  assert.deepEqual(fx.journal.gateResults(fx.ids.a!).map((g) => g.reason_code), ["LINT", null]);
 });
 
 test("findings about one file become one ticket, so that agents do not fix the same thing side by side", async () => {

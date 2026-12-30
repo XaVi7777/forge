@@ -5,7 +5,7 @@ limits:
   crashes: 3           # agent crashes in a row before a ticket is blocked
   ticket_minutes: 60   # time budget of one attempt; a project profile can override it
   parallel: 4          # tickets worked on by agents at the same time (proposed); the merge queue runs beside them
-  epic_rounds: 3       # checks of a whole epic; the last one asks a human about blocking findings and leaves small ones to a follow-up issue (proposed)
+  epic_rounds: 5       # checks of a whole epic; the last one asks a human about blocking findings and leaves small ones to a follow-up issue (proposed)
 
 # What a ticket goes through before the merge queue. The epic is checked as a whole at the end, so by
 # default a ticket only passes the ticket gate once, in the queue. `review: true` also runs the gate
@@ -61,6 +61,7 @@ ticket_gate:
   - { command: install, reason: BUILD_FAIL }
   - { command: build, reason: BUILD_FAIL }
   - { command: typecheck, reason: TYPE_ERROR }
+  - { command: lint, reason: LINT }
   - { command: test, reason: UNIT_FAIL }
 
 # The same for the branch of the whole epic (gate 8), before the agents review it.
