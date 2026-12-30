@@ -20,7 +20,7 @@ const plan = (keys: string[], blocking: string[] = []): Plan => ({
 const fakeLinear = (issues: Candidate[]) => ({ issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], followUps: [] as FollowUp[], answers: new Map<string, string>(), claims: {} as Record<string, { issue: string; key: string }>, down: false });
 
 /** A watcher over a Linear the test edits. `answers`: what the product manager and the planner say, in turn. */
-async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`, shared?: { linear: ReturnType<typeof fakeLinear> }) {
+async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`, shared?: { linear: ReturnType<typeof fakeLinear> }, statuses?: { done: string }) {
   const f = await fixture([]);
   const pool = (await f.accounts(["a"])).open();
   const linear: ReturnType<typeof fakeLinear> = shared?.linear ?? fakeLinear(issues);
@@ -47,7 +47,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
   };
   const tasks: string[] = [];
   const settings = await loadSettings();
-  const profile = { ...(await loadProfile(f.service)), linear: { team: "MOD", customer_label: "Customer" } };
+  const profile = { ...(await loadProfile(f.service)), linear: { team: "MOD", customer_label: "Customer", statuses } };
   const base = {
     journal: f.journal, pool, settings, dataDir: f.dataDir, runId: "watch",
     adapter: {
@@ -82,7 +82,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
 }
 
 test("a feature goes from Linear to a delivered epic by itself, and the next one follows", async () => {
-  const w = await watching([issue("MOD-1", { blockedBy: [{ id: "MOD-9", title: "Hosting", description: "", labels: [], comments: [] }] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
+  const w = await watching([issue("MOD-1", { blockedBy: [{ id: "MOD-9", title: "Hosting", description: "", labels: [], status: "Todo", comments: [] }] }), issue("MOD-2", { taken: true }), issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"]), null]);
   assert.equal(await w.open().step(), true);
   assert.match(w.tasks[0]!, /^product-manager[\s\S]*MOD-3[\s\S]*MOD-4/);
   assert.match(w.tasks[0]!, /## Blocked issues[\s\S]*MOD-1[\s\S]*## What blocks them[\s\S]*MOD-9: Hosting/);
@@ -97,6 +97,22 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.equal(await w.open().step(), false);
   assert.equal(await w.open().step(), false);
   assert.equal(w.tasks.length, 3, "the same candidates are not judged twice");
+});
+
+test("a merged feature does not hold the next one while a human reviews it", async () => {
+  const merged = "@ivan Forge finished this feature: checked as a whole, reviewed for security and merged.\n\n- app";
+  const by = (id: string, status: string, comments: string[]) => [{ id, title: "T", description: "", labels: [], status, comments }];
+  const w = await watching([
+    issue("MOD-1", { blockedBy: by("MOD-10", "In Review", [merged]) }),
+    issue("MOD-2", { blockedBy: by("MOD-11", "In Review", ["It waits for you to merge it."]) }),
+    issue("MOD-3", { blockedBy: by("MOD-12", "In Progress", [merged, "Please redo"]) }),
+  ], [null], undefined, undefined, { done: "In Review" });
+  await w.open().step();
+  const [free, blocked] = w.tasks[0]!.split("## Blocked issues");
+  assert.match(free!, /### MOD-1:/);
+  assert.doesNotMatch(free!, /### MOD-[23]:/);
+  assert.match(blocked!, /### MOD-2:[\s\S]*### MOD-3:/, "not merged yet, or sent back");
+  assert.doesNotMatch(blocked!, /MOD-10/);
 });
 
 test("what is left after the last check of an epic becomes the next feature, once", async () => {
@@ -206,7 +222,7 @@ test("a failure before the plan neither chooses again nor loses the answer", asy
 });
 
 test("a link that does not really block is pointed out once, and the issue waits until people remove it", async () => {
-  const blockedBy = ["MOD-22", "MOD-23"].map((id) => ({ id, title: "T", description: "", labels: [], comments: ["The server is ready"] }));
+  const blockedBy = ["MOD-22", "MOD-23"].map((id) => ({ id, title: "T", description: "", labels: [], status: "Todo", comments: ["The server is ready"] }));
   const doubt = (feature: string, blocker: string, kind = "settled") => ({ feature, blocker, kind, reason: "r", area: "it", title: `Ask ${blocker}`, text: `About ${blocker}, No PIN` });
   const none: Choice = { feature: "MOD-26", reason: "r", links: [doubt("MOD-26", "MOD-22"), doubt("MOD-26", "MOD-23", "decision"), doubt("MOD-26", "MOD-99"), doubt("MOD-5", "MOD-22")] };
   const w = await watching([issue("MOD-26", { blockedBy })], [none, none, "MOD-26", plan(["a"])]);
@@ -249,7 +265,7 @@ test("only the customer can answer: an issue of their own, given to the person o
 });
 
 test("a blocker that needs the customer becomes a question, unless it is one or other work comes first", async () => {
-  const by = (id: string, labels: string[] = []) => ({ id, title: "T", description: "", labels, comments: [] });
+  const by = (id: string, labels: string[] = []) => ({ id, title: "T", description: "", labels, status: "Todo", comments: [] });
   const link = (feature: string, blocker: string, kind: string) => ({ feature, blocker, kind, reason: "r", area: null, title: `Ask ${blocker}`, text: "Text" });
   const w = await watching(
     [issue("MOD-1", { blockedBy: [by("MOD-10")] }), issue("MOD-2", { blockedBy: [by("MOD-11", ["Customer"])] }), issue("MOD-3", { blockedBy: [by("MOD-10"), by("MOD-1")] })],
@@ -261,7 +277,7 @@ test("a blocker that needs the customer becomes a question, unless it is one or 
 });
 
 test("two Forges on one team: a feature goes to one of them, and people are told and asked once", async () => {
-  const by = (id: string) => ({ id, title: "T", description: "", labels: [], comments: [] });
+  const by = (id: string) => ({ id, title: "T", description: "", labels: [], status: "Todo", comments: [] });
   const link = (feature: string, blocker: string, kind: string) => ({ feature, blocker, kind, reason: "r", area: null, title: "Ask", text: "Text" });
   const links = [link("MOD-1", "MOD-10", "settled"), link("MOD-2", "MOD-11", "customer")];
   const issues = [issue("MOD-1", { blockedBy: [by("MOD-10")] }), issue("MOD-2", { blockedBy: [by("MOD-11")] }), issue("MOD-3"), issue("MOD-4")];

@@ -215,7 +215,7 @@ test("issues to choose from, comments, answers and statuses go through the Linea
     identifier: `MOD-${n}`, title: "T", description: null, url: "u", priorityLabel: "High", project: null, assignee: null, labels: { nodes: [{ name: "Epic" }] },
     inverseRelations: { nodes: [] }, ...over,
   });
-  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, labels: { nodes: [] }, state: { type: state } } });
+  const by = (n: number, type: string, state: string) => ({ type, issue: { id: `u${n}`, identifier: `MOD-${n}`, title: "B", description: null, labels: { nodes: [] }, state: { type: state, name: "Todo" } } });
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -255,7 +255,7 @@ test("issues to choose from, comments, answers and statuses go through the Linea
   try {
     const found = await client.candidates("MOD");
     assert.deepEqual(found.map((c) => [c.id, c.blockedBy.map((b) => b.id), c.taken]), [["MOD-1", ["MOD-8"], false], ["MOD-3", [], true], ["MOD-4", [], false]]);
-    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", labels: [], comments: ["a", "b"] }]);
+    assert.deepEqual(found[0]!.blockedBy, [{ id: "MOD-8", title: "B", description: "", labels: [], status: "Todo", comments: ["a", "b"] }]);
     await client.comment("MOD-1", "uuid-1", "Hello");
     await client.comment("MOD-1", "uuid-1", "Hello");
     assert.deepEqual(comments, [{ id: "uuid-1", issueId: "MOD-1", body: "Hello" }], "sent once");
