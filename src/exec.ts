@@ -11,12 +11,16 @@ export interface ExecOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** What the process reads from its standard input. Unlike an argument or a variable (128 KB on Linux) it may be of any size. */
+  input?: string;
 }
 
 /** Runs a process to completion. Never rejects: failures are reported in the result. */
 export function exec(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    child.stdin?.on("error", () => {}); // it ended without reading all of it
+    child.stdin?.end(opts.input);
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -26,8 +30,8 @@ export function exec(cmd: string, args: string[], opts: ExecOptions = {}): Promi
           child.kill("SIGKILL");
         }, opts.timeoutMs)
       : undefined;
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
+    child.stdout!.on("data", (d) => (stdout += d));
+    child.stderr!.on("data", (d) => (stderr += d));
     child.on("error", (e) => {
       clearTimeout(timer);
       resolve({ code: null, stdout, stderr: stderr + String(e), timedOut });

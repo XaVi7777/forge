@@ -15,7 +15,7 @@ case "$*" in
 esac
 # Which processes of the container show the task in their command line.
 case "$*" in *--append-system-prompt-file*)
-  printf '{"type":"result","is_error":false,"result":"task=%s seen=%s env=%s"}\n' "$(cat /tmp/task.md)" "$(cat /proc/[0-9]*/cmdline | tr '\0' ' ' | grep -cFf /tmp/task.md)" "${FORGE_TASK:-none}"; exit 0 ;;
+  printf '{"type":"result","is_error":false,"result":"task=%s seen=%s bytes=%s"}\n' "$(head -c 40 /tmp/task.md)" "$(cat /proc/[0-9]*/cmdline | tr '\0' ' ' | grep -cFf /tmp/task.md)" "$(wc -c < /tmp/task.md)"; exit 0 ;;
 esac
 echo "made in the container" > made-by-agent.txt
 echo '{"type":"system","subtype":"init"}'
