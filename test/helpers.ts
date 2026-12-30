@@ -131,6 +131,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       workspace: gitWorkspace(dataDir, `epic/${epicId}`), profile: await loadProfile(service),
       settings: { ...settings, limits: { ...settings.limits, ...limits } },
       reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
+      designer: await loadRole("design-reviewer"),
       runTickets: (await orchestrator(adapter, limits, {}, { pool }, {}, epicId, false)).run,
     });
   }
@@ -177,7 +178,7 @@ export function fakeAdapter(
     diffs,
     epicReviews,
     async run(req) {
-      if (["epic-verifier", "security-reviewer"].includes(req.role.id)) {
+      if (["epic-verifier", "security-reviewer", "design-reviewer"].includes(req.role.id)) {
         const call = epicReviews.push(req);
         const none = { resultJson: { summary: "", findings: [] } };
         return { status: "done", summary: "done", model: "fake", usage: { durationS: 1 }, logPath: req.logPath, ...none, ...(await review(req, call)) };

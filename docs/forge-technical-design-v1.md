@@ -217,7 +217,8 @@ Gate 8 today (`src/epic.ts`). When every ticket of the epic is closed:
 1. The epic branch takes in the newest `dev`.
 2. The commands of `epic_gate` run on it: those of the ticket gate and the linter. If one fails, a ticket to fix it is added to the epic, and the review waits.
 3. Two roles review the whole diff at the same time, read-only and without the executors' reports: `epic-verifier` against the feature, the plan and the criteria of every ticket, `security-reviewer` for security. They return findings (`schemas/epic-review.json`). Blocking ones become tickets of the epic, one per file, because both roles often find the same; the others are listed in the pull request and in the feature.
-4. The new tickets are worked on, and the check starts over. After `limits.epic_rounds` checks with findings (3, proposed) the new tickets are created blocked, and a human is asked (9.4).
+4. In a repository with `design` in the profile (11.1) a third role, `design-reviewer`, then starts the product in the sandbox, takes pictures of it and of the mockups in a browser, at every width and in every theme, and compares them. Its findings are treated like the others; its pictures are kept with the evidence. It has no database or API of the product: it answers the requests of a page itself, so it judges the look, not the data. This is the first part of the QA in a browser (7.2). A ticket that changes the mockups is returned.
+5. The new tickets are worked on, and the check starts over. After `limits.epic_rounds` checks with findings (3, proposed) the new tickets are created blocked, and a human is asked (9.4).
 
 Which check passed on which commit is kept in the metadata of the epic, so a restart repeats nothing, and any new commit is checked again in full. A review that gives no valid result is never a pass.
 
@@ -482,6 +483,7 @@ repos:
     areas: [frontend]
     commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
                 test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
+    design: { mockups: design, start: "pnpm start", url: "http://localhost:3000" }   # only with a user interface: HTML mockups in the repository, how to serve the built product
   - id: api
     url: git@github.com:org/product-api.git
     areas: [backend, database]

@@ -16,6 +16,8 @@ export interface Workspace {
   commit(repo: RepoProfile, ticketId: string, message: string): Promise<void>;
   /** True if the ticket branch changes anything since it left the epic branch. */
   hasChanges(repo: RepoProfile, ticketId: string): Promise<boolean>;
+  /** The files under `folder` that the ticket branch changes. */
+  changesIn(repo: RepoProfile, ticketId: string, folder: string): Promise<string[]>;
   /**
    * For the verifier: puts the working folder back to the committed state of the ticket branch
    * and returns it with that commit and the diff of the ticket's own changes.
@@ -112,6 +114,8 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
     }),
     hasChanges: (repo, id) => locked(repo, async () =>
       (await tryGit(await clone(repo), "diff", "--quiet", `${epicBranch}...${branch(id)}`)).code !== 0),
+    changesIn: (repo, id, folder) => locked(repo, async () =>
+      (await git(await clone(repo), "diff", "--name-only", `${epicBranch}...${branch(id)}`, "--", folder)).split("\n").filter(Boolean)),
     review: (repo, id) => locked(repo, async () => {
       const dir = await clone(repo);
       const workdir = workDir(repo, id);

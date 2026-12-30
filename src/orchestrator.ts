@@ -360,6 +360,13 @@ export function createOrchestrator(deps: OrchestratorDeps) {
 
     await workspace.commit(repo, id, `${id}: ${ticket.title}`);
     if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
+    const mockups = repo.design ? await workspace.changesIn(repo, id, repo.design.mockups) : [];
+    if (mockups.length > 0) {
+      const evidence = join(dataDir, "evidence", `${id}-${attempt}-mockups.txt`);
+      await mkdir(join(dataDir, "evidence"), { recursive: true });
+      await writeFile(evidence, `Mockups are what the product is compared with; a ticket must not change them. Put these files back as they were:\n${mockups.join("\n")}\n`);
+      return sendBack(ticket, attempt, "CRITERIA_NOT_MET", evidence);
+    }
 
     // The report is kept for the closing note; the verifier never sees it.
     await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
