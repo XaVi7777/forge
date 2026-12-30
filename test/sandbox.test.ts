@@ -92,7 +92,14 @@ test("no process of the container shows the task in its command line, so an agen
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
   const task = "start next, it's $HOME `id`";
   const result = await adapter.run({ ...(await request(await tempDir(), task)), role: { ...ROLE, done: "it is done" } });
-  assert.equal(result.summary, `task=${task} seen=0 env=none`);
+  assert.equal(result.summary, `task=${task} seen=0 bytes=${task.length}`);
+});
+
+test("a task may be longer than an argument of a process, such as that of a reviewer of a large epic", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const task = "x".repeat(300_000);
+  const result = await adapter.run({ ...(await request(await tempDir(), task)), role: { ...ROLE, done: "it is done" } });
+  assert.match(result.summary, /bytes=300000$/);
 });
 
 test("a role without a writing tool gets the worktree read-only", async () => {

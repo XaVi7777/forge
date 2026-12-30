@@ -35,7 +35,7 @@ const TASK_FILE = "/tmp/task.md";
  * Puts the task into a file of the container before the agent starts. In its arguments the agent would kill
  * itself: `pkill -f next` ends every process with "next" in the command line, and the task may say it.
  */
-const WITH_TASK = `printf %s "$FORGE_TASK" > ${TASK_FILE}; unset FORGE_TASK; exec "$@"`;
+const WITH_TASK = `cat > ${TASK_FILE}; exec "$@" < /dev/null`;
 
 /**
  * Runs Claude Code in headless mode inside the sandbox, on a subscription.
@@ -68,7 +68,8 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token, ...(req.role.done ? { FORGE_TASK: req.task } : {}) }, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token, },
+          input: req.role.done ? req.task : undefined, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });
