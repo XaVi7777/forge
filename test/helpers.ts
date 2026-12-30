@@ -116,6 +116,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       settings: { ...settings, tickets: { review }, limits: { ...settings.limits, restarts: 0, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
+      lookVerifier: await loadRole("look-verifier"),
       dataDir,
       epicId,
       runId: "test-run",
@@ -183,7 +184,7 @@ export function fakeAdapter(
         const none = { resultJson: { summary: "", findings: [] } };
         return { status: "done", summary: "done", model: "fake", usage: { durationS: 1 }, logPath: req.logPath, ...none, ...(await review(req, call)) };
       }
-      const isVerifier = req.role.id === "verifier";
+      const isVerifier = ["verifier", "look-verifier"].includes(req.role.id);
       const calls = isVerifier ? reviews : requests;
       const call = calls.push(req);
       if (isVerifier) diffs[call - 1] = await readFile(join(req.workdir, DIFF_FILE), "utf8");

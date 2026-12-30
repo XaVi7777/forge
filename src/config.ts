@@ -45,6 +45,8 @@ export interface RepoProfile {
     /** The command that serves the built product, and the address it answers on. */
     start: string;
     url: string;
+    /** The folders of the user interface: a ticket that changes them is compared with the mockups by itself. */
+    paths?: string[];
   };
 }
 

@@ -153,7 +153,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 git clone https://github.com/XaVi7777/forge.git
 cd forge
 npm install          # dependencies; also enables the git hooks of this repository
-npm run agent-image  # builds the sandbox image forge-agent:3 (about 2 GB, with a browser)
+npm run agent-image  # builds the sandbox image forge-agent:4 (about 2 GB, with a browser)
 ```
 
 Check the installation (about 7 minutes; needs Docker running and internet):
@@ -234,6 +234,7 @@ repos:
       mockups: design             # the folder of the approved mockups, HTML files, in the repository
       start: "npm start"          # serves the built product
       url: "http://localhost:3000"
+      paths: [web]                # optional: the folders of the interface; tickets that change them are compared at once
 budgets:
   ticket_minutes: 60              # optional: time budget of one attempt
 ```
@@ -405,7 +406,7 @@ stateDiagram-v2
 
 If the repository has `design` in the project profile, a third agent then opens the mockups and the running product in a browser, compares pictures of both at every width and theme, and reports the differences in the same way. The pictures are kept in `evidence/`. Tickets cannot change the mockups: such a ticket is returned.
 
-**Checking every ticket.** With `tickets.review: true` a ticket also passes the commands and a verifier with a clean context before the merge queue (gates 5 and 6). It is slower and spends more, and finds mistakes earlier.
+**Checking every ticket.** With `tickets.review: true` a ticket also passes the commands and a verifier with a clean context before the merge queue (gates 5 and 6). It is slower and spends more, and finds mistakes earlier. Tickets that change the folders in `design.paths` are always checked like this, in a browser against the mockups.
 
 When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) it starts again with another approach on the `strong` model, up to `limits.restarts` times (2). Only then is the ticket **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
 
@@ -500,7 +501,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `watch.quiet_seconds` | 60 | How long nobody must have added to an answer before it is taken |
 | `watch.retry_minutes` | 15 | The longest pause between tries while something keeps failing |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
-| `sandbox.image` | `forge-agent:3` | The image agents and checks run in |
+| `sandbox.image` | `forge-agent:4` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
 | `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
 | `limits.epic_rounds` | 12 | Checks of a whole epic after which you are asked about serious findings |
@@ -628,7 +629,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 
 | Message or symptom | Cause and fix |
 |---|---|
-| `Sandbox image forge-agent:3 is not available` | Run `npm run agent-image`. Docker must be running |
+| `Sandbox image forge-agent:4 is not available` | Run `npm run agent-image`. Docker must be running |
 | `No accounts: add a line ACCOUNT_TOKEN_<id>=<token> …` | Put the token into `.env` of the data folder as in the quick start. Files `accounts/<id>.token` of older versions are no longer read |
 | `Key file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |
