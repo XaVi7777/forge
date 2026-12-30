@@ -5,7 +5,9 @@ limits:
   crashes: 3           # agent crashes in a row before a ticket is blocked
   ticket_minutes: 60   # time budget of one attempt; a project profile can override it
   parallel: 4          # tickets worked on by agents at the same time (proposed); the merge queue runs beside them
-  epic_rounds: 5       # checks of a whole epic; the last one asks a human about blocking findings and leaves small ones to a follow-up issue (proposed)
+  restarts: 2          # times a ticket out of attempts starts again with another approach on the strong model, before a human is asked (FR-23, proposed)
+  epic_rounds: 5       # checks of a whole epic after which small findings no longer hold it and go to a follow-up issue (proposed)
+  epic_rounds_max: 12  # checks of a whole epic after which a human is asked about blocking findings (proposed)
 
 # What a ticket goes through before the merge queue. The epic is checked as a whole at the end, so by
 # default a ticket only passes the ticket gate once, in the queue. `review: true` also runs the gate

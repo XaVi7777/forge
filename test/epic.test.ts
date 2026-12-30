@@ -43,7 +43,7 @@ test("when the rounds are used up the findings wait for a human as blocked ticke
   const fx = await fixture([{ key: "a", title: "Answer" }]);
   const agent = fakeAdapter(async (req, call) => answer(req, `ok ${call}`), undefined, async (req) =>
     req.role.id === "epic-verifier" ? found(finding("Never right", true)) : found());
-  const summary = await fx.complete(agent, { epic_rounds: 2 });
+  const summary = await fx.complete(agent, { epic_rounds: 1, epic_rounds_max: 2 });
   assert.equal(summary.accepted, false);
   assert.equal(summary.blocked, 1);
   const left = await fx.tracker.list(fx.ids.epic!);
@@ -62,6 +62,15 @@ test("the rules of the stacks a repository names reach the executor and the revi
   assert.match(agent.requests[0]!.task, /Rules of the platform[\s\S]*from 320 px to 2560 px/);
   const byRole = Object.fromEntries(agent.epicReviews.map((r) => [r.role.id, r.task.includes("Rules of the platform")]));
   assert.deepEqual(byRole, { "epic-verifier": true, "security-reviewer": false }, "only the roles the rules name");
+});
+
+test("a serious finding is repaired also after the rounds for small ones, without a human", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const agent = fakeAdapter(async (req, call) => answer(req, `ok ${call}`), undefined, async (req, call) =>
+    req.role.id !== "epic-verifier" ? found() : call <= 4 ? found(finding("Broken", true)) : found(finding("Nicer text", false)));
+  const summary = await fx.complete(agent, { epic_rounds: 1 });
+  assert.deepEqual([summary.accepted, summary.closed, summary.blocked], [true, 3, 0]);
+  assert.equal(summary.remarks.length, 1, "small ones are left to a follow-up");
 });
 
 test("a red check of the whole epic is fixed before the review, and a change of dev is checked again", async () => {

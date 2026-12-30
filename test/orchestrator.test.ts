@@ -91,6 +91,21 @@ test("a ticket is not taken before the ticket it depends on is closed", async ()
   assert.match(agent.requests[1]!.task, /Second/);
 });
 
+test("a ticket out of attempts starts again with another approach on the strong model before a human is asked", async () => {
+  const fx = await fixture([{ key: "a", title: "Hard" }]);
+  const agent = fakeAdapter((req, call) => answer(req, call <= 2 ? "wrong\n" : "ok\n"));
+  const orch = await fx.orchestrator(agent, { attempts: 2, restarts: 1 });
+  assert.deepEqual(await orch.run(), { closed: 1, blocked: 0, stopped: "idle" });
+  assert.deepEqual(agent.requests.map((r) => r.modelTier), ["standard", "standard", "strong"]);
+  assert.doesNotMatch(agent.requests[1]!.task, /another approach/);
+  assert.match(agent.requests[2]!.task, /UNIT_FAIL[\s\S]*choose another approach/);
+
+  const never = await fixture([{ key: "a", title: "Hopeless" }]);
+  const stubborn = fakeAdapter((req) => answer(req, "wrong\n"));
+  assert.equal((await (await never.orchestrator(stubborn, { attempts: 1, restarts: 2 })).run()).blocked, 1);
+  assert.equal(stubborn.requests.length, 3, "and it ends");
+});
+
 test("agent crashes do not use up attempts, but three in a row block the ticket", async () => {
   const fx = await fixture([{ key: "a", title: "Write the answer" }]);
   const agent = fakeAdapter(async () => ({ status: "crash" as const }));
