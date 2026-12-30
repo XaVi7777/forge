@@ -117,7 +117,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     if (mistakes.length > 0) throw new Error(mistakes.join("\n"));
   }
 
-  async function task(ticket: Ticket): Promise<string> {
+  async function task(ticket: Ticket, conflicts: string[] = []): Promise<string> {
     const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
     if (ticket.description) parts.push("", ticket.description);
     if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
@@ -133,6 +133,9 @@ export function createOrchestrator(deps: OrchestratorDeps) {
         const text = await readFile(evidence, "utf8").catch(() => "");
         if (text) parts.push("End of the evidence:", text.slice(-4000));
       }
+    }
+    if (conflicts.length > 0) {
+      parts.push("", "The code in the directory is your earlier work, joined with what other tickets have merged since. These files have places where both changed the same lines, between the markers <<<<<<<, ======= and >>>>>>>, the version of the others below. Resolve every place so that both changes keep their purpose, remove the markers, and leave the rest as it is:", ...conflicts.map((f) => `- ${f}`));
     }
     if (Number(ticket.metadata.restarts ?? 0) > 0) {
       parts.push("", "All earlier attempts failed, and the code in the directory is theirs. Do not go on in the same way: find out first why they failed, then choose another approach, and throw their code away if it stands in the way. Never weaken a test or a check.");
@@ -316,6 +319,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const repo = repoOf(ticket);
     const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
     const workdir = await workspace.prepare(repo, id);
+    const conflicts = await workspace.unresolved(repo, id);
     log(`${id} in progress: ${ticket.title} (attempt ${attempt})`);
 
     const tier = Number(ticket.metadata.restarts ?? 0) > 0 ? "strong" : role.model_tier;
@@ -323,7 +327,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const result = await adapter.run({
       workdir,
       role,
-      task: await task(ticket),
+      task: await task(ticket, conflicts),
       modelTier: tier,
       model: settings.models[tier],
       account,
@@ -373,6 +377,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
 
     await workspace.commit(repo, id, `${id}: ${ticket.title}`);
     if (!(await workspace.hasChanges(repo, id))) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
+    if ((await workspace.unresolved(repo, id)).length > 0) return sendBack(ticket, attempt, "MERGE_CONFLICT");
     const mockups = repo.design ? await workspace.changesIn(repo, id, repo.design.mockups) : [];
     if (mockups.length > 0) {
       const evidence = join(dataDir, "evidence", `${id}-${attempt}-mockups.txt`);
