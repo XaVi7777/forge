@@ -62,6 +62,7 @@ test("the rules of the stacks a repository names reach the executor and the revi
   assert.match(agent.requests[0]!.task, /Rules of the platform[\s\S]*from 320 px to 2560 px/);
   const byRole = Object.fromEntries(agent.epicReviews.map((r) => [r.role.id, r.task.includes("Rules of the platform")]));
   assert.deepEqual(byRole, { "epic-verifier": true, "security-reviewer": false }, "only the roles the rules name");
+});
 
 test("a serious finding is repaired also after the rounds for small ones, without a human", async () => {
   const fx = await fixture([{ key: "a", title: "Answer" }]);
