@@ -104,7 +104,7 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     throw new Error(`${role.id} gave no valid result for ${epicId} in ${settings.limits.crashes} calls`);
   }
 
-  /** The tickets the check of one repository asks for. None: it passed. In the `last` round only blocking findings become tickets. */
+  /** The tickets the check of one repository asks for. None: it passed. From the `last` round for small findings on, only blocking ones become tickets. */
   async function check(repo: RepoProfile, last: boolean): Promise<NewTicket[]> {
     const epic = await workspace.epic(repo);
     if (!epic) return [];
@@ -180,10 +180,12 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     for (const repo of profile.repos) fixes.push(...(await check(repo, last)));
     if (fixes.length === 0) return end(true);
 
-    // Out of rounds: the tickets are created blocked, so that a human decides about them like about any other.
-    for (const fix of fixes) await tracker.createTicket(epicId, fix, last);
-    await tracker.setMetadata(epicId, { rounds: last ? 0 : rounds });
-    log(`${epicId}: ${fixes.length} tickets from the check of the epic${last ? ", blocked: the rounds are used up" : ` (round ${rounds})`}`);
-    if (last) return { ...(await end(false)), blocked: total.blocked + fixes.length };
+    // Blocking findings are repaired for as long as it takes. Only an epic that never gets clean is a human's:
+    // its tickets are created blocked, like any other that agents could not do.
+    const blocked = rounds >= settings.limits.epic_rounds_max;
+    for (const fix of fixes) await tracker.createTicket(epicId, fix, blocked);
+    await tracker.setMetadata(epicId, { rounds: blocked ? 0 : rounds });
+    log(`${epicId}: ${fixes.length} tickets from the check of the epic${blocked ? ", blocked: the rounds are used up" : ` (round ${rounds})`}`);
+    if (blocked) return { ...(await end(false)), blocked: total.blocked + fixes.length };
   }
 }

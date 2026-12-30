@@ -8,7 +8,7 @@ import type { KnowledgeSource } from "./knowledge.ts";
 export type ModelTier = "strong" | "standard" | "cheap";
 
 export interface Settings {
-  limits: { attempts: number; crashes: number; ticket_minutes: number; parallel: number; epic_rounds: number };
+  limits: { attempts: number; crashes: number; ticket_minutes: number; parallel: number; restarts: number; epic_rounds: number; epic_rounds_max: number };
   tickets: { review: boolean };
   accounts: { limit_pause_minutes: number };
   knowledge: { check_minutes: number };

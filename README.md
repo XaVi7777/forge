@@ -401,13 +401,13 @@ stateDiagram-v2
 3. **Merge queue (gate 7).** One ticket at a time per repository: the ticket's work becomes one commit on top of the fresh epic branch, the commands `install`, `build`, `typecheck`, `lint` and `test` of the project profile run on it in a fresh container and stop at the first failure, and the epic branch moves to the commit.
 4. **Closed.** The token totals and the notional price of the ticket are written to its metadata.
 
-**The epic as a whole (gate 8).** When every ticket is closed, the epic branch takes in the newest `dev`, and all commands run on it again. Then two agents of the tier `strong` read the whole change, read-only: one compares it with the feature and the criteria of every ticket, the other looks for security problems. Everything they find, small things too, becomes new tickets, one per file, and the check starts over. Check number `limits.epic_rounds` (5) is the last one: if something serious is still wrong, the tickets are blocked and Forge asks you; if only small things are left, the epic is merged and `forge watch` creates an issue "Finish …" with them in Linear, which it takes up itself. Small remarks to that issue are only listed, or it would never end.
+**The epic as a whole (gate 8).** When every ticket is closed, the epic branch takes in the newest `dev`, and all commands run on it again. Then two agents of the tier `strong` read the whole change, read-only: one compares it with the feature and the criteria of every ticket, the other looks for security problems. Everything they find, small things too, becomes new tickets, one per file, and the check starts over. Serious findings are repaired for as long as it takes; only after `limits.epic_rounds_max` checks (12) does Forge ask you. From check number `limits.epic_rounds` (5) on small things no longer hold the epic: if only they are left, the epic is merged and `forge watch` creates an issue "Finish …" with them in Linear, which it takes up itself. Small remarks to that issue are only listed, or it would never end.
 
 If the repository has `design` in the project profile, a third agent then opens the mockups and the running product in a browser, compares pictures of both at every width and theme, and reports the differences in the same way. The pictures are kept in `evidence/`. Tickets cannot change the mockups: such a ticket is returned.
 
 **Checking every ticket.** With `tickets.review: true` a ticket also passes the commands and a verifier with a clean context before the merge queue (gates 5 and 6). It is slower and spends more, and finds mistakes earlier.
 
-When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) the ticket is **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
+When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) it starts again with another approach on the `strong` model, up to `limits.restarts` times (2). Only then is the ticket **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
 
 | Reason code | Meaning |
 |---|---|
@@ -486,7 +486,8 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `limits.attempts` | 3 | Failed attempts before a ticket is blocked |
+| `limits.attempts` | 3 | Failed attempts before a ticket starts again with another approach |
+| `limits.restarts` | 2 | Such new starts before the ticket is blocked and you are asked |
 | `limits.crashes` | 3 | Agent crashes in a row before a ticket is blocked |
 | `limits.ticket_minutes` | 60 | Time budget of one attempt; a project profile can override it |
 | `limits.parallel` | 4 | Tickets worked on by agents at the same time |
@@ -502,7 +503,8 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `sandbox.image` | `forge-agent:2` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
 | `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
-| `limits.epic_rounds` | 5 | Checks of a whole epic; after the last one you are asked about what is still seriously wrong |
+| `limits.epic_rounds` | 5 | Checks of a whole epic after which small findings go to an issue of their own |
+| `limits.epic_rounds_max` | 12 | Checks of a whole epic after which you are asked about serious findings |
 | `tickets.review` | `false` | Also check every ticket by itself |
 | `ticket_gate` | install, build, typecheck, lint, test | Commands for a ticket in order, each with the reason code of its failure |
 | `epic_gate` | the same | Commands for the whole epic |

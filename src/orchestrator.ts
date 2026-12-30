@@ -134,12 +134,22 @@ export function createOrchestrator(deps: OrchestratorDeps) {
         if (text) parts.push("End of the evidence:", text.slice(-4000));
       }
     }
+    if (Number(ticket.metadata.restarts ?? 0) > 0) {
+      parts.push("", "All earlier attempts failed, and the code in the directory is theirs. Do not go on in the same way: find out first why they failed, then choose another approach, and throw their code away if it stands in the way. Never weaken a test or a check.");
+    }
     return parts.join("\n");
   }
 
   async function sendBack(ticket: Ticket, attempt: number, reason: string, evidence?: string): Promise<StepOutcome> {
     await tracker.setMetadata(ticket.id, { attempts: attempt, last_reason: reason, last_evidence: evidence ?? null });
-    const blocked = attempt >= settings.limits.attempts;
+    const spent = attempt >= settings.limits.attempts;
+    const restarts = Number(ticket.metadata.restarts ?? 0);
+    const blocked = spent && restarts >= settings.limits.restarts;
+    if (spent && !blocked) {
+      // Before a human is asked, another approach on the strong model (FR-23).
+      await tracker.setMetadata(ticket.id, { attempts: 0, restarts: restarts + 1 });
+      log(`${ticket.id} starts again with another approach (${restarts + 1} of ${settings.limits.restarts})`);
+    }
     await tracker.setStatus(ticket.id, blocked ? "blocked" : "returned");
     log(`${ticket.id} ${blocked ? "blocked" : "returned"}: ${reason} (attempt ${attempt})`);
     return blocked ? "blocked" : "returned";
@@ -308,13 +318,14 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const workdir = await workspace.prepare(repo, id);
     log(`${id} in progress: ${ticket.title} (attempt ${attempt})`);
 
+    const tier = Number(ticket.metadata.restarts ?? 0) > 0 ? "strong" : role.model_tier;
     const started = new Date();
     const result = await adapter.run({
       workdir,
       role,
       task: await task(ticket),
-      modelTier: role.model_tier,
-      model: settings.models[role.model_tier],
+      modelTier: tier,
+      model: settings.models[tier],
       account,
       timeoutMs,
       knowledge: knowledge?.dirFor(role.id),

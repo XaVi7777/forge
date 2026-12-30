@@ -206,7 +206,7 @@ export function createWatcher(deps: WatchDeps) {
       return `${t.title}: ${t.metadata.last_reason ?? "unknown"}${notes}`;
     }));
     await enter(id, { ...feature, stage: "stuck" }, [
-      `Forge cannot finish this feature by itself: ${left.length} tickets are left. These failed several times:`, bullets(blocked),
+      `Forge set this feature aside and goes on with others. ${left.length} tickets are left; these failed even after new starts with another approach:`, bullets(blocked),
       "**Reply in this thread** with what the agents should do differently, and they try again.",
     ].join("\n\n"));
   }

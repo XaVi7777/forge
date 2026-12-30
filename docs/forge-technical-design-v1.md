@@ -204,7 +204,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | 3 | Scaffold | Every profile command runs and passes; one end-to-end test is green; CI is green | Orchestrator | Scaffold tickets are returned |
 | 4 | E2e before code | Each scenario of the feature has a test; the tests fail before implementation for the expected reason | Orchestrator | Feature tickets do not start |
 | 5 | Ticket | Build, types, lint, format, unit tests, coverage, mutation on changed lines, secret scan, no weakened tests, changes within allowed paths | Orchestrator, automatically | Returned with a reason code |
-| 6 | Verification | Diff against acceptance criteria, rules and pitfalls; related e2e scenarios pass | Verifier | Returned; 3 failures lead to escalation |
+| 6 | Verification | Diff against acceptance criteria, rules and pitfalls; related e2e scenarios pass | Verifier | Returned; after 3 failures a new start with another approach on the `strong` tier (`limits.restarts`, 2, proposed), then escalation |
 | 7 | Merge | Rebase onto the fresh epic branch, gate 5 and the related e2e scenarios again (DoD items 2-6), squash merge, epic branch green | Orchestrator | Returned; a red epic branch triggers a revert |
 | 8 | Epic | Full e2e regression on the manifest commit set, database invariants, migrations up and down, full mutation run, exploratory QA in a browser, product starts with one command | Orchestrator and QA | Bugs filed as tickets, the epic goes back to work |
 | 9 | Acceptance | Gate 8 passed on this very commit and the current `dev`; the workflows of the repository are green | Orchestrator merges into `dev` | Checked again, or a human is asked |
@@ -220,7 +220,7 @@ Gate 8 today (`src/epic.ts`). When every ticket of the epic is closed:
 2. The commands of `epic_gate` run on it: the same as in the ticket gate, now with the newest `dev`. If one fails, a ticket to fix it is added to the epic, and the review waits.
 3. Two roles review the whole diff at the same time, read-only and without the executors' reports: `epic-verifier` against the feature, the plan and the criteria of every ticket, `security-reviewer` for security. They return findings (`schemas/epic-review.json`). All of them become tickets of the epic, one per file, because both roles often find the same.
 4. In a repository with `design` in the profile (11.1) a third role, `design-reviewer`, then starts the product in the sandbox, takes pictures of it and of the mockups in a browser, at every width and in every theme, and compares them. Its findings are treated like the others; its pictures are kept with the evidence. It has no database or API of the product: it answers the requests of a page itself, so it judges the look, not the data. This is the first part of the QA in a browser (7.2). A ticket that changes the mockups is returned.
-5. The new tickets are worked on, and the check starts over. Check number `limits.epic_rounds` (5, proposed) is the last one. If it still has blocking findings, their tickets are created blocked, and a human is asked (9.4). Findings that do not block no longer hold the epic: they are listed in the pull request, and `forge watch` puts them into a new issue in Linear, which it takes up like any other feature. An epic of such an issue makes no further one, so this ends.
+5. The new tickets are worked on, and the check starts over. Blocking findings become tickets every time; after `limits.epic_rounds_max` checks (12, proposed) their tickets are created blocked, and a human is asked (9.4). From check number `limits.epic_rounds` (5, proposed) on, findings that do not block no longer hold the epic: they are listed in the pull request, and `forge watch` puts them into a new issue in Linear, which it takes up like any other feature. An epic of such an issue makes no further one, so this ends.
 
 Which check passed on which commit is kept in the metadata of the epic, so a restart repeats nothing, and any new commit is checked again in full. A review that gives no valid result is never a pass.
 
@@ -386,7 +386,7 @@ If there was nothing to do, it looks again in a minute (proposed; `--poll`, `FOR
 | A feature is chosen | A comment that takes it, status "in progress" | At once |
 | The plan has no blocking questions | The plan as a comment | At once |
 | The plan has blocking questions, or none could be made | The questions with recommended answers; those to the customer as issues of their own | After a reply in the thread, and when every issue to the customer is finished |
-| Tickets were blocked after all their attempts | The tickets with their reasons | After a reply; it is added to the blocked tickets, which get new attempts |
+| Tickets were blocked after all their attempts and new starts | The tickets with their reasons | After a reply; it is added to the blocked tickets, which get new attempts |
 | The product documents changed (9.1) | A question | After the reply `accept` or `keep` |
 | The epic passed gate 8 | Links to the merged pull requests and the remarks, status "done" | |
 | The same, but a human has to merge | Links to the pull requests, status "awaiting acceptance" | A human merges |

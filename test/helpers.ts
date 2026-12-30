@@ -113,7 +113,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
       sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, `epic/${epicId}`),
       profile: await loadProfile(service),
-      settings: { ...settings, tickets: { review }, limits: { ...settings.limits, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
+      settings: { ...settings, tickets: { review }, limits: { ...settings.limits, restarts: 0, ...limits }, lease: { ...settings.lease, ...lease }, knowledge: { ...settings.knowledge, ...check } },
       role: await loadRole("executor"),
       verifier: await loadRole("verifier"),
       dataDir,
@@ -129,7 +129,7 @@ export async function fixture(tickets: PlanTicket[], check = "grep -q ok answer.
     return completeEpic({
       tracker, journal, adapter, pool, dataDir, epicId, runId: "test-run", sandbox: hostSandbox(),
       workspace: gitWorkspace(dataDir, `epic/${epicId}`), profile: await loadProfile(service),
-      settings: { ...settings, limits: { ...settings.limits, ...limits } },
+      settings: { ...settings, limits: { ...settings.limits, restarts: 0, ...limits } },
       reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
       designer: await loadRole("design-reviewer"),
       runTickets: (await orchestrator(adapter, limits, {}, { pool }, {}, epicId, false)).run,
