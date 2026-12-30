@@ -51,6 +51,19 @@ test("when the rounds are used up the findings wait for a human as blocked ticke
   assert.equal(agent.requests.length, 2);
 });
 
+test("the rules of the stacks a repository names reach the executor and the reviewers", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const profile = (stacks: string) => writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt" }\n${stacks}`);
+  await profile("    stacks: [cobol]\n");
+  await assert.rejects(fx.complete(fakeAdapter(async () => {})), /app names the stack cobol, but Forge has rules only for: web/);
+  await profile("    stacks: [web]\n");
+  const agent = fakeAdapter(async (req) => answer(req, "ok"), undefined, async () => found());
+  assert.equal((await fx.complete(agent)).accepted, true);
+  assert.match(agent.requests[0]!.task, /Rules of the platform[\s\S]*from 320 px to 2560 px/);
+  const byRole = Object.fromEntries(agent.epicReviews.map((r) => [r.role.id, r.task.includes("Rules of the platform")]));
+  assert.deepEqual(byRole, { "epic-verifier": true, "security-reviewer": false }, "only the roles the rules name");
+});
+
 test("a red check of the whole epic is fixed before the review, and a change of dev is checked again", async () => {
   const fx = await fixture([{ key: "a", title: "Answer" }]);
   const lint = "test ! -f broken.txt";

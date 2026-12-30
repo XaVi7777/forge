@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AccountPool } from "./accounts.ts";
 import type { ProviderAdapter } from "./adapter.ts";
 import { agentCaller } from "./call.ts";
-import type { Profile, RoleSpec, Settings } from "./config.ts";
+import { stackRules, type Profile, type RoleSpec, type Settings } from "./config.ts";
 import { exec, execOk } from "./exec.ts";
 import type { Journal } from "./journal.ts";
 import type { Knowledge } from "./knowledge.ts";
@@ -145,6 +145,8 @@ export function createPlanner(deps: PlannerDeps) {
     ];
     const documents = knowledge?.note(role.id, []);
     if (documents) parts.push("", documents);
+    const rules = stackRules(role.id, profile.repos);
+    if (rules) parts.push("", rules);
     if (before) parts.push("", "The earlier plan, as JSON:", JSON.stringify(before.plan));
     if (remarks.length > 0) parts.push("", "What the human said about it. Follow it, change the plan accordingly and keep the rest:", ...remarks.map((r) => `- ${r}`));
     if (mistakes.length > 0) {

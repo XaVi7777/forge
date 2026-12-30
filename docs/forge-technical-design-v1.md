@@ -111,9 +111,11 @@ Agent knowledge lives in four layers (FR-32). A lower layer can only add require
 | Layer | Where | Examples | How it changes |
 |---|---|---|---|
 | Platform (core) | Platform repository, `rules/core/` | How to write a report, the ban on weakening tests, working with git | Slow loop: PR, reference tasks, human |
-| Stack | Platform repository, `rules/stacks/<stack>/` and `skills/` | React, NestJS and migration skills | Slow loop |
+| Stack | Platform repository, `rules/stacks/<stack>/` and `skills/` | Rules for the layout of web interfaces; React, NestJS and migration skills | Slow loop |
 | Project | Service repository `pitfalls/`, and the root `AGENTS.md` of each code repository | "Modul Steel" pitfalls | Fast loop: the analysis agent, by itself, during the run |
 | Module | Nested `AGENTS.md` in a module folder of a code repository | Rules of one module, for example the orders module | As the project layer |
+
+Stack rules today: a repository names its stacks in the profile (11.1), and every Markdown file of `rules/stacks/<stack>/` goes into the tasks of the roles its header lists. An unknown stack stops Forge at the start. The core layer and skills are not built.
 
 A skill is a folder with a `SKILL.md` file (a header with a name and a condition of use, the instruction below) and scripts if needed. The format of existing Claude Code skills is taken as the basis, but the source is kept neutral and the adapter lays it out the way the provider expects. This is an assumption and should be confirmed.
 
@@ -481,6 +483,7 @@ repos:
   - id: web
     url: git@github.com:org/product-web.git
     areas: [frontend]
+    stacks: [web]                                 # optional: whose rules agents get (section 4)
     commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
                 test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
     design: { mockups: design, start: "pnpm start", url: "http://localhost:3000" }   # only with a user interface: HTML mockups in the repository, how to serve the built product

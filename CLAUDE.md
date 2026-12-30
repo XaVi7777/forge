@@ -8,7 +8,7 @@ State: build stages 2, 2a (knowledge base), 2c (planner) and 2d (`forge watch`) 
 - Verified with a real agent (2026-12-22): a four-ticket epic, every ticket closed on the first attempt; on Windows 11 with Docker Desktop (2026-12-25), a three-ticket epic with the same result, and (2026-12-28) two tickets whose answers were only in ADRs from Linear: agents opened just the ADR each ticket needed, by its `doc:` label or by the index. Returns, verifier rejections, merge conflicts, limit pauses, restarts and a change of documents during a run are verified only by tests with a scripted agent.
 - `forge plan` splits a Linear feature into tickets and writes them to beads after a human approves (design section 6); run with a real agent on one feature (2026-12-28), that plan was not yet implemented.
 - `forge watch` chooses features in Linear itself, plans and runs them, asks and reports in the feature, merges the checked epic into `dev` through a pull request (design 9.4); verified by tests with a scripted agent, a fake Linear and a fake GitHub; with a real agent only the choice among the real issues (2026-12-28).
-- Not built: input audit, plan reviewer, Gherkin scenarios, scaffold, posts of agents (design 9.2), branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, rules and pitfalls as agent input, product secrets, per-agent databases and ports.
+- Not built: input audit, plan reviewer, Gherkin scenarios, scaffold, posts of agents (design 9.2), branch protection for product repositories, scheduler ceilings (FR-10, FR-11), e2e scenarios, core rules, skills and pitfalls as agent input, product secrets, per-agent databases and ports.
 
 Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax only and `.ts` in imports). Built-in `node:test` and `node:sqlite`; the only runtime dependency is `yaml`. Tickets live in beads (`bd` CLI, version 1.4.0). Agents run on Claude subscriptions only, no API keys.
 
@@ -19,7 +19,7 @@ Stack: TypeScript on Node 24, run directly (type stripping, so erasable syntax o
 - `src/planner.ts` — a feature into an epic, for `forge plan` and `forge watch`.
 - `src/knowledge.ts` — the product documents of each role. `src/linear.ts` — the Linear API. `src/env.ts` — keys from `.env` of the data folder; `.env.example` lists them.
 - `src/accounts.ts` — the account pool. `src/adapter.ts` — the provider boundary. `src/adapters/` — the only provider-specific code.
-- `config/settings.yaml` — limits, account pool pause, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `schemas/` — role result schemas.
+- `config/settings.yaml` — limits, account pool pause, model tiers, sandbox network allowlist, gate steps. `roles/*.yaml` — roles as data. `rules/stacks/` — rules of a stack for every product that names it. `schemas/` — role result schemas.
 - `docker/agent/` — the sandbox image (`npm run agent-image`). `docker/proxy/` — the allowlist proxy of the sandbox network.
 - `test/` — integration tests on real beads, git and Docker with a scripted agent.
 

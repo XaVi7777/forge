@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AccountPool, Acquired } from "./accounts.ts";
 import type { AccountHandle, AgentResult, ProviderAdapter } from "./adapter.ts";
-import type { Profile, RepoProfile, RoleSpec, Settings } from "./config.ts";
+import { stackRules, type Profile, type RepoProfile, type RoleSpec, type Settings } from "./config.ts";
 import { ticketGate } from "./gate.ts";
 import type { Journal } from "./journal.ts";
 import type { Knowledge } from "./knowledge.ts";
@@ -123,6 +123,8 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
     const documents = knowledge?.note(role.id, documentsOf(ticket));
     if (documents) parts.push("", documents);
+    const rules = stackRules(role.id, [repoOf(ticket)]);
+    if (rules) parts.push("", rules);
     const reason = ticket.metadata.last_reason;
     if (reason) {
       parts.push("", `The previous attempt was returned with the reason code ${reason}.`);
@@ -180,7 +182,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const result = await adapter.run({
       workdir,
       role: verifier,
-      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket))),
+      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket)), stackRules(verifier.id, [repoOf(ticket)])),
       modelTier: verifier.model_tier,
       model: settings.models[verifier.model_tier],
       account,

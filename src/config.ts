@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
@@ -36,6 +36,8 @@ export interface RepoProfile {
   id: string;
   url: string;
   commands: Record<string, string>;
+  /** The stacks whose rules agents get: folders of `rules/stacks/` (design section 4). */
+  stacks?: string[];
   /** For a repository with a user interface: what it must look like, and how to see it. */
   design?: {
     /** The folder of the mockups in the repository. Tickets cannot change it. */
@@ -84,4 +86,24 @@ export async function loadRole(id: string): Promise<RoleSpec> {
 }
 export const loadOwners = async (serviceDir: string): Promise<Owners | undefined> =>
   existsSync(join(serviceDir, "owners.yaml")) ? yaml<Owners>(join(serviceDir, "owners.yaml")) : undefined;
-export const loadProfile = (serviceDir: string) => yaml<Profile>(join(serviceDir, "product.yaml"));
+export async function loadProfile(serviceDir: string): Promise<Profile> {
+  const profile = await yaml<Profile>(join(serviceDir, "product.yaml"));
+  for (const repo of profile.repos) for (const stack of repo.stacks ?? []) {
+    const known = readdirSync(stacksDir);
+    if (!known.includes(stack)) throw new Error(`product.yaml: ${repo.id} names the stack ${stack}, but Forge has rules only for: ${known.join(", ")}`);
+  }
+  return profile;
+}
+
+const stacksDir = join(platformRoot, "rules", "stacks");
+
+/** The rules a role gets for the stacks of these repositories, as text for its task. */
+export function stackRules(role: string, repos: RepoProfile[]): string | undefined {
+  const texts = [...new Set(repos.flatMap((r) => r.stacks ?? []))].flatMap((stack) =>
+    readdirSync(join(stacksDir, stack)).sort().flatMap((file) => {
+      const [, header, text] = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(readFileSync(join(stacksDir, stack, file), "utf8")) ?? [];
+      if (!header) throw new Error(`rules/stacks/${stack}/${file} has no header with roles`);
+      return (parse(header) as { roles: string[] }).roles.includes(role) ? [text!.trim()] : [];
+    }));
+  return texts.length > 0 ? ["Rules of the platform for this stack:", ...texts].join("\n\n") : undefined;
+}

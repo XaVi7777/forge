@@ -79,7 +79,7 @@ flowchart LR
 | 3. Scaffold | Not built (stage 3) |
 | 4. E2e before code | Not built (stage 3) |
 | 5. Ticket | **Works.** Executor in a container, then the project's own check commands |
-| 6. Verification | **Works**, on the ticket and its diff; off by default, because the epic is reviewed as a whole. Related e2e scenarios, rules and pitfalls are not verifier input yet |
+| 6. Verification | **Works**, on the ticket and its diff; off by default, because the epic is reviewed as a whole. Related e2e scenarios and pitfalls are not verifier input yet |
 | 7. Merge queue | **Works.** Rebase onto the fresh epic branch, repeat checks, one commit per ticket. E2e scenarios are not re-run yet |
 | 8. Epic | **Works in part**: the project's commands, a check against the requirements and a security review; a comparison with the mockups in a browser; findings become tickets. No e2e, invariants or mutation tests yet |
 | 9. Acceptance | **Works**: pull request and merge into `dev`; tried with a stand-in for GitHub only |
@@ -112,7 +112,7 @@ What has been verified with a real agent: on 2026-12-22 a four-ticket epic of a 
 | Roles | Executor, planner, product manager, epic verifier, security reviewer and ticket verifier described as data: goal, the condition to work for, model tier, tools, instructions | `roles/*.yaml`, `schemas/` |
 | Settings | Limits, model tiers, sandbox, gate steps | `config/settings.yaml` |
 
-Planned and not built yet: the other four roles (researcher, plan reviewer, QA, analysis agent), daily summaries in Linear, and the layered rules, skills and pitfalls with the self-improvement loops.
+Planned and not built yet: the other four roles (researcher, plan reviewer, QA, analysis agent), daily summaries in Linear, and the core rules, skills and pitfalls with the self-improvement loops.
 
 These repositories and folders take part in a run:
 
@@ -229,6 +229,7 @@ repos:
       typecheck: "npm run typecheck"
       lint: "npm run lint"
       test: "npm test"
+    stacks: [web]                 # optional: whose rules agents get, folders of rules/stacks/ in Forge
     design:                       # optional: for a repository with a user interface
       mockups: design             # the folder of the approved mockups, HTML files, in the repository
       start: "npm start"          # serves the built product
@@ -237,7 +238,7 @@ budgets:
   ticket_minutes: 60              # optional: time budget of one attempt
 ```
 
-For the example leave only `test: "npm test"` in `commands` and no `design`. The commands run inside the sandbox container, in the ticket's working copy.
+For the example leave only `test: "npm test"` in `commands` and no `stacks` or `design`. The commands run inside the sandbox container, in the ticket's working copy.
 
 ### 5. Write the plan and load it into beads
 
@@ -503,6 +504,8 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `tickets.review` | `false` | Also check every ticket by itself |
 | `ticket_gate` | install, build, typecheck, test | Commands for a ticket in order, each with the reason code of its failure |
 | `epic_gate` | the same and lint | Commands for the whole epic |
+
+**Rules of a stack** are Markdown files in `rules/stacks/<stack>/`; the header lists the roles that get them. A repository with `stacks: [web]` in the profile gets them in every task of those roles, in every product alike. `web/layout.md` sets how interfaces are built: design tokens, `rem`, layout, screens from 320 to 2560 px, accessibility, states, and how to check it. The comparison of the running product with these rules needs `design` as well; without it reviewers only read the code. Rules of one product stay in the `AGENTS.md` of its repository.
 
 **Roles** are data in `roles/`. A role file has a goal, `done` - the condition the agent keeps working for (`/goal` of Claude Code), a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
 
