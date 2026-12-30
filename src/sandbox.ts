@@ -8,6 +8,8 @@ export interface SandboxRunOptions {
   /** The only variables the command gets besides the image's own. */
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** What the command reads from its standard input. */
+  input?: string;
   /** The command can read `workdir` but not change it (FR-29). */
   readOnly?: boolean;
   /** A folder of product documents, mounted read-only at `KNOWLEDGE_DIR`, outside the worktree (design 9.1). */
@@ -139,7 +141,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
       const once = () => exec(
         "docker",
         [
-          "run", "--rm", "--init", "--name", name,
+          "run", "--rm", "--init", ...(opts.input === undefined ? [] : ["--interactive"]), "--name", name,
           ...(label ? ["--label", label] : []),
           "--network", proxy.name,
           ...proxyEnv.flatMap((e) => ["--env", e]),
@@ -152,7 +154,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,
         ],
-        { env: { ...clientEnv, ...env }, timeoutMs: opts.timeoutMs },
+        { env: { ...clientEnv, ...env }, timeoutMs: opts.timeoutMs, input: opts.input },
       );
       let result: ExecResult;
       try {
@@ -178,6 +180,6 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
 export function hostSandbox(): Sandbox {
   return {
     run: (workdir, argv, opts = {}) =>
-      exec(argv[0]!, argv.slice(1), { cwd: workdir, env: { ...process.env, ...opts.env }, timeoutMs: opts.timeoutMs }),
+      exec(argv[0]!, argv.slice(1), { cwd: workdir, env: { ...process.env, ...opts.env }, timeoutMs: opts.timeoutMs, input: opts.input }),
   };
 }
