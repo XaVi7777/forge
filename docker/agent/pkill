@@ -1,0 +1,4 @@
+#!/bin/sh
+# In place of pkill and killall: a search over all processes finds the agent itself and its container.
+echo "$(basename "$0") is turned off here: it can end you as well. Stop what you started by its own process id: kill <pid>." >&2
+exit 1

@@ -114,6 +114,13 @@ test("no process of the container shows the task in its command line, so an agen
   assert.equal(result.summary, `task=${task} seen=0 bytes=${task.length}`);
 });
 
+test("a command that ends processes by a search does not end the agent", async () => {
+  const sandbox = await dockerSandbox(LIMITS);
+  const probe = await sandbox.run(await tempDir(), ["sh", "-c", "pkill -P 0; pkill -f sleep; killall sh; sleep 1; echo alive"]);
+  assert.match(probe.stdout, /alive/);
+  assert.match(probe.stderr, /kill <pid>/, "it is told what to do instead");
+});
+
 test("a task may be longer than an argument of a process, such as that of a reviewer of a large epic", async () => {
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
   const task = "x".repeat(300_000);

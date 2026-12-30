@@ -153,7 +153,7 @@ Forge работает в Windows напрямую, в PowerShell или люб�
 git clone https://github.com/XaVi7777/forge.git
 cd forge
 npm install          # зависимости; заодно включает git-хуки этого репозитория
-npm run agent-image  # собирает образ песочницы forge-agent:4 (около 2 ГБ, с браузером)
+npm run agent-image  # собирает образ песочницы forge-agent:5 (около 2 ГБ, с браузером)
 ```
 
 Проверка установки (около 7 минут; нужны запущенный Docker и интернет):
@@ -501,7 +501,7 @@ sqlite3 ~/forge-data/forge.db "
 | `watch.quiet_seconds` | 60 | Сколько к ответу не должны ничего добавлять, чтобы он был принят |
 | `watch.retry_minutes` | 15 | Самая длинная пауза между попытками, пока что-то не работает |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Соответствие уровня модели и модели провайдера; единственное место, где названы модели |
-| `sandbox.image` | `forge-agent:4` | Образ, в котором работают агенты и проверки |
+| `sandbox.image` | `forge-agent:5` | Образ, в котором работают агенты и проверки |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Ограничения одного контейнера |
 | `sandbox.network.allow` | реестр npm, движки Prisma, GitHub, API Anthropic | Единственные адреса, доступные контейнеру |
 | `limits.epic_rounds` | 12 | После скольких проверок эпика вас спросят о серьёзных находках |
@@ -629,7 +629,7 @@ knowledge:
 
 | Сообщение или симптом | Причина и что делать |
 |---|---|
-| `Sandbox image forge-agent:4 is not available` | Выполните `npm run agent-image`. Docker должен быть запущен |
+| `Sandbox image forge-agent:5 is not available` | Выполните `npm run agent-image`. Docker должен быть запущен |
 | `No accounts: add a line ACCOUNT_TOKEN_<id>=<token> …` | Впишите токен в `.env` папки данных, как в быстром старте. Файлы `accounts/<id>.token` прежних версий больше не читаются |
 | `Key file … must have permissions 600` | Выполните `chmod 600` для файла. В WSL перенесите папку данных из `/mnt/c` |
 | `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | Токен неверный или истёк. Проверьте, что он скопирован целиком, от `sk-ant-oat01-` до конца, и при необходимости создайте новый командой `claude setup-token` |
