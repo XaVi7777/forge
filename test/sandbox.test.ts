@@ -79,6 +79,7 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   assert.equal(result.status, "done");
   assert.match(result.summary, /token=test-token /);
   assert.match(result.summary, /key=none /, "an API key must not reach the agent (FR-17)");
+  assert.match(result.summary, /background=1 /, "the agent does not wait for a server it left running");
   assert.match(result.summary, /Bash/, "the shell tool is allowed");
   assert.equal(result.model, "fake-model");
   assert.equal(result.usage.tokensOut, 2);

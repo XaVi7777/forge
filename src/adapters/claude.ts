@@ -30,6 +30,13 @@ function resetsAt(events: any[]): string | undefined {
   return seconds.length ? new Date(Math.max(...seconds) * 1000).toISOString() : undefined;
 }
 
+/**
+ * Claude Code does not exit before its own background commands end, so an agent that left the server of the product
+ * running would wait for its time limit with the result ready. Without them a server started with `&` ends with the
+ * container. A long command is then not moved to the background either and needs the time to finish.
+ */
+const SHELL_ENV = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_DEFAULT_TIMEOUT_MS: "600000" };
+
 const TASK_FILE = "/tmp/task.md";
 /** The model that judges the condition sees only the conversation, not the system prompt: without this it does not know the criteria. */
 const SHOW_TASK = `The file ${TASK_FILE} is the task. It was read whole before anything else, and the result is judged against its words: `;
@@ -72,7 +79,7 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token, },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token, ...SHELL_ENV },
           input: req.role.done ? req.task : undefined, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
