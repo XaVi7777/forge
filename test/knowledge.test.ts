@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { openKeys } from "../src/env.ts";
+import { execOk } from "../src/exec.ts";
 import { openKnowledge, type KnowledgeOptions, type KnowledgeSource } from "../src/knowledge.ts";
 import { linearClient, type LinearDocument, type LinearQuery } from "../src/linear.ts";
 import { answer, fakeAdapter, fixture } from "./helpers.ts";
@@ -172,6 +173,37 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
     server.closeAllConnections();
   }
   await assert.rejects(client.documents({ document: "d" }), (e: Error) => /unreachable/.test(e.message) && !/secret/.test(e.message));
+});
+
+test("documents can come from another repository, at the version the profile names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "forge-knowledge-"));
+  const other = join(root, "core");
+  const git = (...args: string[]) => execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd: other });
+  await mkdir(join(other, ".github"), { recursive: true });
+  await writeFile(join(other, "README.md"), "First");
+  await writeFile(join(other, ".github", "build.yml"), "build");
+  await writeFile(join(other, "secret.txt"), "not asked for");
+  await git("init", "-q");
+  await git("add", "-A");
+  await git("commit", "-q", "-m", "1");
+  await git("tag", "v1");
+  await writeFile(join(other, "README.md"), "Second");
+  await git("commit", "-q", "-a", "-m", "2");
+  let opened = 0; // each in its own folder: a kept copy would stand in for a source that cannot be read
+  const open = (extra: object) => openKnowledge({
+    sources: [{ id: "core", repo: other, files: "{README.md,.github/build.yml}", roles: ["planner"], ...extra }],
+    dir: join(root, "knowledge", `${++opened}`), serviceDir: root, linear: () => { throw new Error("no Linear"); },
+  });
+  const pinned = await open({ ref: "v1" });
+  assert.deepEqual(pinned.documents().map((d) => [d.title, d.text]), [[".github/build.yml", "build"], ["README.md", "First"]]);
+  assert.deepEqual(await pinned.changes(), []);
+  const newest = await open({});
+  assert.equal(newest.documents().at(-1)!.text, "Second");
+  await writeFile(join(other, "README.md"), "Third");
+  await git("commit", "-q", "-a", "-m", "3");
+  assert.deepEqual(await newest.changes(), ["changed: README.md"]);
+  await assert.rejects(open({ ref: "v9" }), /v9/);
+  await assert.rejects(open({ files: undefined }), /repo needs files/);
 });
 
 test("issues to choose from, comments, answers and statuses go through the Linear API", async () => {

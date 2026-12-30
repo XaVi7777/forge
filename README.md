@@ -563,6 +563,11 @@ knowledge:
   - id: contracts
     files: "contracts/**"                                 # in the service repository
     roles: [executor, verifier]
+  - id: infra
+    repo: https://github.com/org/infra-core.git           # another repository; agents get only these files
+    ref: v1.2.0                                           # a branch or tag; without it, the default branch
+    files: "{README.md,docs/**}"
+    roles: [planner, executor]
 ```
 
 - `roles` says who gets the documents. The roles are `planner`, `executor`, `epic-verifier`, `security-reviewer` and `verifier`.
