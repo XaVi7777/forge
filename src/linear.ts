@@ -30,6 +30,8 @@ export interface Blocker {
   title: string;
   description: string;
   labels: string[];
+  /** The name of its status. */
+  status: string;
   comments: string[];
 }
 
@@ -112,7 +114,7 @@ const CANDIDATES = `query ($team: String!, $after: String) {
   issues(filter: { team: { key: { eq: $team } }, state: { type: { in: ["backlog", "unstarted"] } } }, first: 50, after: $after) {
     nodes {
       identifier title description url priorityLabel project { name } assignee { isMe } labels(first: 20) { nodes { name } }
-      inverseRelations(first: 50) { nodes { type issue { id identifier title description labels(first: 10) { nodes { name } } state { type } } } }
+      inverseRelations(first: 50) { nodes { type issue { id identifier title description labels(first: 10) { nodes { name } } state { type name } } } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -164,8 +166,8 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
     async candidates(team) {
       const found: Candidate[] = [];
       const blockers = new Map<string, Blocker>();
-      const blocker = ({ id, identifier, title, description, labels }: any): Blocker => {
-        if (!blockers.has(id)) blockers.set(id, { id: identifier, title, description: description ?? "", labels: labels.nodes.map((l: any) => l.name), comments: [] });
+      const blocker = ({ id, identifier, title, description, labels, state }: any): Blocker => {
+        if (!blockers.has(id)) blockers.set(id, { id: identifier, title, description: description ?? "", labels: labels.nodes.map((l: any) => l.name), status: state.name, comments: [] });
         return blockers.get(id)!;
       };
       let after: string | null = null;

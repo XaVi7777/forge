@@ -364,6 +364,8 @@ npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
 
 To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one.
 
+If a person should review every feature after the merge, set `done: "In Review"` in `statuses`: Forge merges the feature, moves it there, and you move it to Done. Forge does not wait for that: a feature it merged no longer blocks others, because its code is in `dev`. If you send it back to another unfinished status, the features it blocks wait again.
+
 Stop it with Ctrl+C and start it with the same command; it continues where it was. The computer must stay on. Every feature spends your subscription limit; when all accounts are at their limits, Forge waits.
 
 #### On two computers

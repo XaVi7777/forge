@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Delivery } from "./github.ts";
 import { agentCaller, NoAccount, type CallerDeps } from "./call.ts";
 import type { Owners, Profile, RoleSpec } from "./config.ts";
-import type { Candidate, Feature, LinearClient, FollowUp, Question } from "./linear.ts";
+import type { Blocker, Candidate, Feature, LinearClient, FollowUp, Question } from "./linear.ts";
 import type { EpicSummary } from "./epic.ts";
 import type { Draft, createPlanner } from "./planner.ts";
 import type { Tracker } from "./tracker.ts";
@@ -41,6 +41,9 @@ interface State {
   /** Features another Forge has taken. */
   elsewhere?: string[];
 }
+
+/** How the comment on a merged feature begins. Every Forge of the team recognises merged features by it: do not change it. */
+const MERGED = "Forge finished this feature: checked as a whole, reviewed for security and merged.";
 
 export interface WatchDeps extends CallerDeps {
   tracker: Tracker;
@@ -192,7 +195,7 @@ export function createWatcher(deps: WatchDeps) {
         } });
       }
       return enter(id, { ...feature, stage: "delivered" }, [
-        merged ? "Forge finished this feature: checked as a whole, reviewed for security and merged." : "Forge finished and checked this feature. **It waits for you to merge it.**",
+        merged ? MERGED : "Forge finished and checked this feature. **It waits for you to merge it.**",
         bullets(lines), ...(summary.remarks.length > 0 ? [`**${follow ? "Left for an issue of their own, which Forge takes up next" : "Noticed, not fixed"}**\n${bullets(summary.remarks)}`] : []),
       ].join("\n\n"), merged ? status.merged : status.delivered);
     }
@@ -245,7 +248,10 @@ export function createWatcher(deps: WatchDeps) {
   }
 
   async function choose(): Promise<Candidate | undefined> {
-    const all = await deps.linear().candidates(profile.linear!.team);
+    // A feature that Forge merged no longer blocks: its code is in `dev`, also while a human still reviews it.
+    // The comment tells it from one that waits to be merged by hand; the status, from one that was sent back.
+    const inDev = (b: Blocker) => b.status === status.merged && b.comments.some((c) => c.includes(MERGED));
+    const all = (await deps.linear().candidates(profile.linear!.team)).map((c) => ({ ...c, blockedBy: c.blockedBy.filter((b) => !inDev(b)) }));
     const ours = all.filter((c) => !c.taken && !state!.features[c.id] && !state!.elsewhere?.includes(c.id));
     const free = ours.filter((c) => c.blockedBy.length === 0);
     const blocked = ours.filter((c) => c.blockedBy.length > 0);
