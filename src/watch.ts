@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,6 +36,10 @@ interface State {
   nothingIn?: string;
   /** Links people were already told about, as "blocked<blocker": once is enough. */
   doubted?: string[];
+  /** Which Forge this is, for others that work on the same team. */
+  forge?: string;
+  /** Features another Forge has taken. */
+  elsewhere?: string[];
 }
 
 export interface WatchDeps extends CallerDeps {
@@ -58,6 +62,9 @@ export interface WatchDeps extends CallerDeps {
 }
 
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+/** The same UUID on every computer for the same thing, so that Linear gets it once however many Forges there are. */
+const sharedId = (about: string) => createHash("sha256").update(`forge ${about}`).digest("hex")
+  .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5");
 const ASK = "**Reply in this thread.** Forge continues with your answer; other features do not wait for it.";
 
 /**
@@ -101,12 +108,11 @@ export function createWatcher(deps: WatchDeps) {
   const tagsOf = (areas: unknown[]) => [...new Set(areas.map(ownerOf))].filter((o) => o !== undefined);
 
   /** Puts a question to the customer into the outbox. Undefined if the product has no label or nobody to give it to. */
-  function ask(issue: string, q: { title: string; text: string; area: unknown }): string | undefined {
+  function ask(issue: string, q: { title: string; text: string; area: unknown }, id = randomUUID() as string, link = randomUUID() as string): string | undefined {
     const label = profile.linear?.customer_label;
     const owner = ownerOf(q.area);
     if (!label || !owner) return undefined;
-    const id = randomUUID();
-    state!.outbox.push({ ask: { id, link: randomUUID(), team: profile.linear!.team, title: clean(q.title), description: clean(q.text), label, owner, blocks: issue } });
+    state!.outbox.push({ ask: { id, link, team: profile.linear!.team, title: clean(q.title), description: clean(q.text), label, owner, blocks: issue } });
     return id;
   }
 
@@ -230,7 +236,7 @@ export function createWatcher(deps: WatchDeps) {
 
   async function choose(): Promise<Candidate | undefined> {
     const all = await deps.linear().candidates(profile.linear!.team);
-    const ours = all.filter((c) => !c.taken && !state!.features[c.id]);
+    const ours = all.filter((c) => !c.taken && !state!.features[c.id] && !state!.elsewhere?.includes(c.id));
     const free = ours.filter((c) => c.blockedBy.length === 0);
     const blocked = ours.filter((c) => c.blockedBy.length > 0);
     const seen = JSON.stringify(ours);
@@ -273,9 +279,9 @@ export function createWatcher(deps: WatchDeps) {
         if (kind === "customer") {
           // The blocker is that very question already.
           if (profile.linear?.customer_label && found.labels.includes(profile.linear.customer_label)) continue;
-          if (!ask(issue, { title: String(title || `${blocker}`), text, area })) continue;
+          if (!ask(issue, { title: String(title || `${blocker}`), text, area }, sharedId(`question ${link}`), sharedId(`relation ${link}`))) continue;
         } else {
-          state!.outbox.push({ issue, comment: randomUUID(), body: clean(text), tags: tagsOf([area]) });
+          state!.outbox.push({ issue, comment: sharedId(`link ${link}`), body: clean(text), tags: tagsOf([area]) });
         }
         (state!.doubted ??= []).push(link);
       }
@@ -299,8 +305,21 @@ export function createWatcher(deps: WatchDeps) {
     if (await resume()) return true;
     const next = await choose();
     if (!next) return false;
+    if (!state!.forge) {
+      state!.forge = randomUUID().slice(0, 8);
+      await save();
+    }
+    const mine = `Forge ${state!.forge}`;
+    if (!(await deps.linear().claim(next.id, sharedId(`claim ${next.id}`), `${mine} takes this feature and plans it.`, mine))) {
+      log(`${next.id}: another Forge has taken it`);
+      (state!.elsewhere ??= []).push(next.id);
+      await save();
+      return true;
+    }
     state!.features[next.id] = { stage: "planning", title: next.title };
+    state!.outbox.push({ issue: next.id, status: status.running });
     await save();
+    await flush();
     await plan(next.id, state!.features[next.id]!);
     return true;
   }

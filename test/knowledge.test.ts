@@ -236,6 +236,10 @@ test("issues to choose from, comments, answers and statuses go through the Linea
     assert.deepEqual(links, [{ id: "r", type: "blocks", issueId: "q", relatedIssueId: "MOD-1" }]);
     await assert.rejects(client.ask({ ...q, id: "q9", label: "Nope" }), /no label Nope/);
     assert.deepEqual([...(await client.answers(["q1", "q2"]))], [["q1", "Question: Discount\nHow much?\nAnswer:\n5 percent"]]);
+    assert.equal(await client.claim("MOD-1", "claim-1", "Taken by one", "one"), true);
+    assert.equal(await client.claim("MOD-1", "claim-1", "Taken by one", "one"), true, "asked again after a crash");
+    assert.equal(await client.claim("MOD-1", "claim-1", "Taken by two", "two"), false);
+    assert.equal(comments.filter((c) => c.id === "claim-1").length, 1);
     await client.move("MOD-1", "In Progress");
     assert.deepEqual(sent.at(-1)!.variables, { id: "uuid", stateId: "s1" });
     await assert.rejects(client.move("MOD-1", "Review"), /no status Review/);

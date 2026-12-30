@@ -36,6 +36,14 @@ export interface RepoProfile {
   id: string;
   url: string;
   commands: Record<string, string>;
+  /** For a repository with a user interface: what it must look like, and how to see it. */
+  design?: {
+    /** The folder of the mockups in the repository. Tickets cannot change it. */
+    mockups: string;
+    /** The command that serves the built product, and the address it answers on. */
+    start: string;
+    url: string;
+  };
 }
 
 /** The project profile: `product.yaml` in the product service repository. */

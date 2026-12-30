@@ -17,16 +17,19 @@ const plan = (keys: string[], blocking: string[] = []): Plan => ({
   tickets: keys.map((key) => ({ key, title: `Do ${key}`, repo: "app", area: "backend", depends_on: [], documents: [], description: "d", acceptance: ["works"] })),
 });
 
+const fakeLinear = (issues: Candidate[]) => ({ issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], answers: new Map<string, string>(), claims: {} as Record<string, { issue: string; key: string }>, down: false });
+
 /** A watcher over a Linear the test edits. `answers`: what the product manager and the planner say, in turn. */
-async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`) {
+async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`, shared?: { linear: ReturnType<typeof fakeLinear> }) {
   const f = await fixture([]);
   const pool = (await f.accounts(["a"])).open();
-  const linear = { issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], answers: new Map<string, string>(), down: false };
+  const linear: ReturnType<typeof fakeLinear> = shared?.linear ?? fakeLinear(issues);
   const up = () => assert.ok(!linear.down, "Linear is down");
   const client = {
     candidates: async () => (up(), linear.issues),
     user: async () => ({ id: "u", url: "u" }),
-    ask: async (q: Question) => (up(), void linear.asked.push(q)),
+    ask: async (q: Question) => (up(), void (linear.asked.some((a) => a.id === q.id) || linear.asked.push(q))),
+    claim: async (on: string, id: string, _body: string, key: string) => (up(), (linear.claims[id] ??= { issue: on, key }).key === key),
     answers: async () => (up(), linear.answers),
     comment: async (on: string, id: string, body: string, tags: string[] = []) => {
       up();
@@ -35,7 +38,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
     replies: async (id: string) => (up(), linear.replies[id] ?? []),
     move: async (id: string, status: string) => {
       up();
-      linear.moves.push(`${id} ${status}`);
+      if (linear.moves.findLast((m) => m.startsWith(`${id} `)) !== `${id} ${status}`) linear.moves.push(`${id} ${status}`);
       linear.issues = linear.issues.filter((i) => i.id !== id);
     },
     feature: async (id: string) => issue(id),
@@ -100,20 +103,21 @@ test("a blocking question waits for its answer without holding other features", 
   const watcher = w.open();
   await watcher.step();
   assert.match(w.linear.comments[0]!.body, /1\. Which library\?[\s\S]*Reply in this thread/);
-  assert.deepEqual(w.linear.moves, []);
+  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress"], "nobody else takes it while it waits");
   assert.equal(w.runs.length, 0);
   const asked = w.linear.comments[0]!.id;
 
   await watcher.step(); // chooses MOD-4
   await watcher.step(); // builds it
-  assert.deepEqual(w.linear.moves, ["MOD-4 In Progress", "MOD-4 Done"]);
+  assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-4 In Progress", "MOD-4 Done"]);
 
   w.linear.replies[asked] = [{ id: "r", body: "better-auth", createdAt: new Date().toISOString() }];
   assert.equal(await watcher.step(), false, "the author may still be writing");
   w.linear.replies[asked]![0]!.createdAt = new Date(Date.now() - 120_000).toISOString();
   await watcher.step();
   assert.match(w.tasks.at(-1)!, /^planner[\s\S]*better-auth/);
-  assert.equal(w.linear.moves.at(-1), "MOD-3 In Progress");
+  assert.equal(w.linear.comments.at(-1)!.issue, "MOD-3");
+  assert.match(w.linear.comments.at(-1)!.body, /^Forge starts this feature/);
 });
 
 test("tickets that failed for good are asked about, and the answer gives them new attempts", async () => {
@@ -236,4 +240,24 @@ test("a blocker that needs the customer becomes a question, unless it is one or 
   assert.equal(await w.open().step(), false);
   assert.deepEqual(w.linear.asked.map((q) => [q.blocks, q.title, q.owner]), [["MOD-1", "Ask MOD-10", "ivan"]]);
   assert.equal(w.linear.comments.length, 0);
+});
+
+test("two Forges on one team: a feature goes to one of them, and people are told and asked once", async () => {
+  const by = (id: string) => ({ id, title: "T", description: "", labels: [], comments: [] });
+  const link = (feature: string, blocker: string, kind: string) => ({ feature, blocker, kind, reason: "r", area: null, title: "Ask", text: "Text" });
+  const links = [link("MOD-1", "MOD-10", "settled"), link("MOD-2", "MOD-11", "customer")];
+  const issues = [issue("MOD-1", { blockedBy: [by("MOD-10")] }), issue("MOD-2", { blockedBy: [by("MOD-11")] }), issue("MOD-3"), issue("MOD-4")];
+  const a = await watching(issues, [{ feature: "MOD-3", reason: "r", links }, plan(["a"], ["Which?"])]);
+  const b = await watching([], [{ feature: "MOD-3", reason: "r", links }, "MOD-4", plan(["b"], ["What?"])], undefined, a);
+  await a.open().step();
+  a.linear.issues = issues; // the other one read the list before the status changed
+  const second = b.open();
+  assert.equal(await second.step(), true);
+  assert.equal(b.tasks.length, 1, "somebody else's feature is not planned");
+  await second.step();
+  assert.doesNotMatch(b.tasks[1]!.split("## Candidates")[1]!.split("## Blocked issues")[0]!, /MOD-3/);
+  assert.match(b.tasks[2]!, /^planner[\s\S]*MOD-4/);
+  assert.deepEqual(a.linear.moves, ["MOD-3 In Progress", "MOD-4 In Progress"]);
+  assert.equal(a.linear.comments.filter((c) => c.issue === "MOD-1").length, 1);
+  assert.equal(a.linear.asked.length, 1);
 });

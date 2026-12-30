@@ -217,7 +217,8 @@ Gate 8 today (`src/epic.ts`). When every ticket of the epic is closed:
 1. The epic branch takes in the newest `dev`.
 2. The commands of `epic_gate` run on it: those of the ticket gate and the linter. If one fails, a ticket to fix it is added to the epic, and the review waits.
 3. Two roles review the whole diff at the same time, read-only and without the executors' reports: `epic-verifier` against the feature, the plan and the criteria of every ticket, `security-reviewer` for security. They return findings (`schemas/epic-review.json`). Blocking ones become tickets of the epic, one per file, because both roles often find the same; the others are listed in the pull request and in the feature.
-4. The new tickets are worked on, and the check starts over. After `limits.epic_rounds` checks with findings (3, proposed) the new tickets are created blocked, and a human is asked (9.4).
+4. In a repository with `design` in the profile (11.1) a third role, `design-reviewer`, then starts the product in the sandbox, takes pictures of it and of the mockups in a browser, at every width and in every theme, and compares them. Its findings are treated like the others; its pictures are kept with the evidence. It has no database or API of the product: it answers the requests of a page itself, so it judges the look, not the data. This is the first part of the QA in a browser (7.2). A ticket that changes the mockups is returned.
+5. The new tickets are worked on, and the check starts over. After `limits.epic_rounds` checks with findings (3, proposed) the new tickets are created blocked, and a human is asked (9.4).
 
 Which check passed on which commit is kept in the metadata of the epic, so a restart repeats nothing, and any new commit is checked again in full. A review that gives no valid result is never a pass.
 
@@ -380,14 +381,16 @@ If there was nothing to do, it looks again in a minute (proposed; `--poll`, `FOR
 
 | What happens | In the feature | Continues |
 |---|---|---|
-| The plan has no blocking questions | The plan as a comment, status "in progress" | At once |
+| A feature is chosen | A comment that takes it, status "in progress" | At once |
+| The plan has no blocking questions | The plan as a comment | At once |
 | The plan has blocking questions, or none could be made | The questions with recommended answers; those to the customer as issues of their own | After a reply in the thread, and when every issue to the customer is finished |
 | Tickets were blocked after all their attempts | The tickets with their reasons | After a reply; it is added to the blocked tickets, which get new attempts |
 | The product documents changed (9.1) | A question | After the reply `accept` or `keep` |
 | The epic passed gate 8 | Links to the merged pull requests and the remarks, status "done" | |
 | The same, but a human has to merge | Links to the pull requests, status "awaiting acceptance" | A human merges |
 
-- One feature is built at a time; a feature that waits for an answer does not hold the others. Epics start from the `dev` of the repositories, so a feature that builds on one that is not merged yet must be marked as blocked by it in Linear.
+- Several Forges can work on one team, each with a data folder of its own, also with the same key of Linear. The first comment with an id made from the issue takes the feature (that Linear refuses a second one with the same id: to verify); whoever finds the comment of another Forge chooses again. Comments about blockers and the issues to the customer that come from a choice have such ids too, so they appear once. All of them must have this version. A taken feature is not handed over: if its Forge is gone, a human finishes it.
+- One feature is built at a time by one Forge; a feature that waits for an answer does not hold the others. Epics start from the `dev` of the repositories, so a feature that builds on one that is not merged yet must be marked as blocked by it in Linear.
 - Issues to the customer have the label `linear.customer_label`, are assigned to the person of their area from `owners.yaml` and block the feature. That person brings the answer back as a comment and closes the issue. Without the label or `owners.yaml` such questions are asked in the feature. Comments that wait for people begin with a mention of the person of the area.
 - Hand-over (gate 9): the epic branch is pushed, a pull request opened into `dev` and merged when the workflows of the repository are green and `dev` has not changed since gate 8; if it has, gate 8 runs again. Of several repositories either all are merged or, if one cannot be, none; between two merges a failure can still leave only some merged. A human merges if a workflow failed, or if there is no `dev`: then the pull request goes into the default branch. For a repository that is not on GitHub the comment names the local branch.
 - State: `watch.json` in the data folder, saved before each step: the stage of every feature and the comments and statuses still to be sent. A comment gets its id from Forge, and the id is looked up before sending, so a restart neither loses nor repeats one. A crash while planning plans again; one during a run continues it (section 5).
@@ -480,6 +483,7 @@ repos:
     areas: [frontend]
     commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
                 test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
+    design: { mockups: design, start: "pnpm start", url: "http://localhost:3000" }   # only with a user interface: HTML mockups in the repository, how to serve the built product
   - id: api
     url: git@github.com:org/product-api.git
     areas: [backend, database]

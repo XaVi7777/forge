@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execOk } from "../src/exec.ts";
@@ -86,4 +86,30 @@ test("findings about one file become one ticket, so that agents do not fix the s
   assert.match(both.description, /Weak token[\s\S]*Because Weak token/);
   assert.match(both.description, /Guessable link[\s\S]*Because Guessable link/);
   assert.equal(both.acceptance, "- it is fixed", "the same criterion once");
+});
+
+test("the product is compared with the mockups after the other reviews, and tickets cannot change the mockups", async () => {
+  const fx = await fixture([{ key: "a", title: "Button" }]);
+  await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt" }\n    design: { mockups: design, start: "npm start", url: "http://localhost:3000" }\n`);
+  const agent = fakeAdapter(
+    async (req, call) => {
+      await answer(req, `ok ${call}`);
+      if (call === 1) await mkdir(join(req.workdir, "design")), await writeFile(join(req.workdir, "design", "kit.html"), "mine");
+      if (call === 2) await rm(join(req.workdir, "design"), { recursive: true });
+    },
+    undefined,
+    async (req, call) => {
+      if (req.role.id !== "design-reviewer") return found();
+      await writeFile(join(req.workdir, ".forge-pictures", "button.png"), "picture");
+      return call === 3 ? found(finding("Wrong colour", true)) : found();
+    },
+  );
+  const summary = await fx.complete(agent);
+  assert.equal(summary.accepted, true);
+  assert.equal(summary.closed, 2);
+  assert.match(agent.requests[1]!.task, /must not change them[\s\S]*design\/kit\.html/);
+  assert.equal(agent.epicReviews[2]!.role.id, "design-reviewer", "alone, when the readers are done");
+  assert.match(agent.epicReviews[2]!.task, /`design`[\s\S]*`npm start` serves it on http:\/\/localhost:3000/);
+  assert.match(agent.requests[2]!.task, /Wrong colour/);
+  assert.equal((await readdir(join(fx.dataDir, "evidence"))).filter((f) => f.endsWith("-pictures")).length, 2);
 });

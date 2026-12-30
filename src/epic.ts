@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentCaller, type CallerDeps } from "./call.ts";
 import type { Profile, RepoProfile, RoleSpec } from "./config.ts";
@@ -17,6 +17,8 @@ export interface EpicDeps extends CallerDeps {
   profile: Profile;
   /** The roles that review the whole epic, each on its own. */
   reviewers: RoleSpec[];
+  /** The role that compares the running product with the mockups, in repositories that have them. */
+  designer?: RoleSpec;
   knowledge?: Knowledge;
   epicId: string;
   /** Works through the tickets of the epic that are not closed. */
@@ -29,6 +31,9 @@ export interface EpicSummary extends RunSummary {
   /** What the reviewers noticed that does not stop the epic. */
   remarks: string[];
 }
+
+/** Where the design reviewer leaves its pictures, in the working copy. They are kept as evidence. */
+const PICTURES = ".forge-pictures";
 
 interface Finding {
   title: string;
@@ -53,7 +58,7 @@ function parseReview(value: unknown): Finding[] | null {
  * kept in the metadata of the epic, so a restart does not repeat it.
  */
 export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
-  const { tracker, workspace, sandbox, profile, settings, journal, knowledge, reviewers, dataDir, epicId, runId } = deps;
+  const { tracker, workspace, sandbox, profile, settings, journal, knowledge, reviewers, designer, dataDir, epicId, runId } = deps;
   const log = deps.log ?? (() => {});
   const call = agentCaller(deps);
   const timeoutMs = (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000;
@@ -69,14 +74,14 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
   const record = (verdict: "pass" | "fail", reason: string | null, evidence: string | null) =>
     journal.gateResult({ run_id: runId, ticket_id: epicId, gate: 8, verdict, reason_code: reason, evidence_path: evidence, at: new Date().toISOString() });
 
-  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string): Promise<Finding[]> {
+  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string, extra: string[] = []): Promise<Finding[]> {
     const epic = await tracker.get(epicId);
     const tickets = await tracker.all(epicId);
     const documents = knowledge?.note(role.id, []);
     const task = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "",
       `The changes of the epic in the repository ${repo.id} are in the file ${DIFF_FILE} in the current directory. The directory holds the code with these changes.`,
-      ...(documents ? ["", documents] : []),
+      ...extra, ...(documents ? ["", documents] : []),
       "", `Epic: ${epic.title}`, "", epic.description,
       ...tickets.flatMap((t) => ["", `## Ticket: ${t.title}`, t.description, "", "Acceptance criteria:", t.acceptance]),
     ].join("\n");
@@ -122,15 +127,25 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
 
     await writeFile(join(workdir, DIFF_FILE), diff);
     try {
-      const results = await Promise.all(reviewers.map(async (role) => {
+      const judge = async (role: RoleSpec, extra?: string[]) => {
         const key = `${repo.id}/${role.id}`;
         if (await passed(key, commit)) return { key, blocking: [], remarks: undefined };
-        const findings = await review(role, repo, workdir, commit);
+        const findings = await review(role, repo, workdir, commit, extra);
         return {
           key, blocking: findings.filter((f) => f.blocking),
           remarks: findings.filter((f) => !f.blocking).map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}`),
         };
-      }));
+      };
+      const results = await Promise.all(reviewers.map((role) => judge(role)));
+      if (repo.design && designer) {
+        // After the others: it runs the product, which writes into the working copy they read.
+        const { mockups, start, url } = repo.design;
+        await mkdir(join(workdir, PICTURES), { recursive: true });
+        results.push(await judge(designer, [
+          "", `Mockups: the folder \`${mockups}\`. The product is built; \`${start}\` serves it on ${url}. Save every picture into \`${PICTURES}\`.`,
+        ]));
+        await cp(join(workdir, PICTURES), join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-pictures`), { recursive: true });
+      }
       for (const r of results) if (r.remarks && r.blocking.length === 0) await pass(r.key, commit, r.remarks);
       // One ticket per file: the reviewers often find the same, and two agents must not fix it side by side.
       const groups = new Map<unknown, Finding[]>();
@@ -146,6 +161,7 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
       }));
     } finally {
       await rm(join(workdir, DIFF_FILE), { force: true });
+      await rm(join(workdir, PICTURES), { recursive: true, force: true });
     }
   }
 
