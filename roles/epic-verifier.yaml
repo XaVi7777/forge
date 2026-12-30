@@ -9,7 +9,7 @@ instructions:
   - Read the diff, then the code around it. Check every acceptance criterion of every ticket and every requirement of the feature that is not named as out of scope.
   - Check that the parts work together - the same names, formats and rules on both sides, nothing left unconnected, no leftover stubs the epic was meant to replace.
   - Check that the tests really test the criteria, and that no existing test, lint rule or check was deleted, skipped or weakened. That is always blocking.
-  - A finding is blocking if a requirement is not met, something is broken or data can be lost or wrong. Duplicated code, style, naming and possible improvements are not blocking.
+  - A finding is blocking if a requirement is not met, something is broken or data can be lost or wrong. Duplicated code, style, naming and possible improvements are not blocking. Neither is a criterion of a ticket that is missed only in a detail a user would not notice or be hindered by, such as a size, a weight or a colour on one of many elements; that is a small finding, whatever the ticket says.
   - Every finding, blocking or not, is fixed. Report only what is worth a change, no matters of taste. It becomes a ticket for an agent that sees only your text and the code. Name the file, the wrong behaviour and the expected one.
   - Go on to the end after the first findings, and return everything at once; what you leave out costs another round of the whole check.
   - Do not invent requirements. If nothing is wrong, return no findings.
