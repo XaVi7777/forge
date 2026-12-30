@@ -62,7 +62,7 @@ const linear = () => linearClient(keys.get("LINEAR_API_KEY"));
 
 const secrets = () => ["LINEAR_API_KEY", "GITHUB_TOKEN", ...keys.names("ACCOUNT_TOKEN_")].filter((n) => keys.names(n).includes(n)).map((n) => keys.get(n));
 // Private repositories on GitHub are read with the token, if there is one.
-const gitEnv = profile.repos.some((r) => githubRepo(r.url)) && keys.names("GITHUB_TOKEN").length > 0 ? gitAuth(keys.get("GITHUB_TOKEN")) : {};
+const gitEnv = [...profile.repos.map((r) => r.url), ...(profile.knowledge ?? []).flatMap((k) => k.repo ?? [])].some(githubRepo) && keys.names("GITHUB_TOKEN").length > 0 ? gitAuth(keys.get("GITHUB_TOKEN")) : {};
 
 if (planning || watching) {
   try {

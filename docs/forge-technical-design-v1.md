@@ -208,7 +208,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 | 9 | Acceptance | Gate 8 passed on this very commit and the current `dev`; the workflows of the repository are green | Orchestrator merges into `dev` | Checked again, or a human is asked |
 | 10 | Release | Release branch, merge into `main`, tag | Human | Outside V1 |
 
-Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then `forge watch` (9.4) accepts a plan without blocking questions by itself and asks a human about the others. With the command `forge plan` a human decides: remarks make a new plan (all earlier remarks stay in force), `--approve` accepts it. Accepting makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be accepted. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3.
+Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then `forge watch` (9.4) accepts a plan without blocking questions by itself and asks a human about the others; its comment shows the questions, and folds the lists of tickets, assumptions and what is left out. With the command `forge plan` a human decides: remarks make a new plan (all earlier remarks stay in force), `--approve` accepts it. Accepting makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be accepted. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3.
 
 Tickets today. By default (`tickets.review: false`) a ticket goes from the executor straight to the merge queue and passes the ticket gate once, there: install, build, types, tests. Gates 5 and 6 of a single ticket are left out, because the whole epic is judged at gate 8; `tickets.review: true` brings them back.
 
@@ -330,7 +330,7 @@ commanders: [ivan]
 
 ### 9.1 Knowledge base
 
-The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, or files of the service repository. Files of a code repository need no source: agents see them in the worktree.
+The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, files of the service repository, or files of another repository that the orchestrator reads (`repo`, at a pinned `ref`). Files of a code repository need no source: agents see them in the worktree.
 
 - **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or gives no document, the run does not start.
 - **Accepted documents only.** A source may name the text its documents must begin with (`starts_with`), for example `**Status:** accepted`. A document that begins differently is not given to agents, and the log names it. One that becomes accepted or stops being accepted during a run is a change like any other.
@@ -475,7 +475,7 @@ knowledge:                                        # optional (9.1)
     linear: { document: <id> }
     roles: [researcher, planner]
   - id: contracts
-    files: "contracts/**"                         # in the service repository
+    files: "contracts/**"                         # in the service repository; with `repo: <git URL>` and `ref: <tag>` in another one
     roles: [planner, executor, verifier]
 repos:
   - id: web

@@ -87,7 +87,7 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.match(w.tasks[0]!, /## Blocked issues[\s\S]*MOD-1[\s\S]*## What blocks them[\s\S]*MOD-9: Hosting/);
   assert.doesNotMatch(w.tasks[0]!, /MOD-2/, "somebody else's");
   assert.deepEqual(w.linear.moves, ["MOD-3 In Progress"]);
-  assert.match(w.linear.comments[0]!.body, /Do a/);
+  assert.match(w.linear.comments[0]!.body, /\n\n\+\+\+ Tickets \(1\)\n\n- Do a\n\n\+\+\+/, "details are folded");
   assert.match(w.linear.comments[0]!.body, /\[removed\]/, "a key never reaches Linear");
 
   assert.equal(await w.open().step(), true, "a new process goes on");

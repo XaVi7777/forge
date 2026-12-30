@@ -62,6 +62,8 @@ export interface WatchDeps extends CallerDeps {
 }
 
 const bullets = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+/** A section Linear shows folded: people read the comment, not the list, unless they want to. */
+const folded = (title: string, items: string[]) => (items.length > 0 ? [`+++ ${title} (${items.length})\n\n${bullets(items)}\n\n+++`] : []);
 /** The same UUID on every computer for the same thing, so that Linear gets it once however many Forges there are. */
 const sharedId = (about: string) => createHash("sha256").update(`forge ${about}`).digest("hex")
   .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5");
@@ -146,9 +148,8 @@ export function createWatcher(deps: WatchDeps) {
       const blocking = questions.filter((q) => q.blocking);
       const open = questions.filter((q) => !q.blocking);
       const rest = [
-        ...(open.length > 0 ? [`**Settled as recommended unless you object**\n${bullets(open.map((q) => q.text))}`] : []),
-        ...(out_of_scope.length > 0 ? [`**Out of scope**\n${bullets(out_of_scope)}`] : []),
-        ...(assumptions.length > 0 ? [`**Assumptions**\n${bullets(assumptions)}`] : []),
+        ...(open.length > 0 ? [`**${blocking.length > 0 ? "Settled as recommended unless you object" : "Settled as recommended"}**\n${bullets(open.map((q) => q.text))}`] : []),
+        ...folded("Tickets", tickets.map((t) => t.title)), ...folded("Out of scope", out_of_scope), ...folded("Assumptions", assumptions),
       ];
       if (blocking.length > 0) {
         const asked: string[] = [];
@@ -164,7 +165,7 @@ export function createWatcher(deps: WatchDeps) {
         ].join("\n\n"), undefined, team.map((q) => q.area ?? null));
       }
       epic = await planner.approve(id);
-      return enter(id, { stage: "running", title, epic }, ["Forge starts this feature.", summary, `**Tickets**\n${bullets(tickets.map((t) => t.title))}`, ...rest].join("\n\n"), status.running);
+      return enter(id, { stage: "running", title, epic }, ["Forge starts this feature.", summary, ...rest].join("\n\n"), status.running);
     }
     await enter(id, { stage: "running", title, epic }, "Forge starts this feature.", status.running);
   }
