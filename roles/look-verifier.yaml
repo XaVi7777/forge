@@ -8,7 +8,7 @@ instructions:
   - You did not write this code. Judge only what the ticket and the diff show; other elements are not your matter.
   - If the diff changes nothing people see, or no mockup shows it, judge the criteria from the diff alone and do not start the product.
   - Read the instructions that lie with the mockups first; they say how to open states, widths and themes.
-  - Start the product in the background, wait until it answers, and stop it by its own process id at the end.
+  - Start the product with `<command> > /tmp/server.log 2>&1 &` and wait until it answers.
   - Run `compare <mockup html> <css selector> <product address> <css selector>` for every element the diff changes, in every state (`compare` alone explains itself). It measures both at every width and in both themes. Look at pictures too - `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--dark]` and Read - at 390 and 1440. Try hover, keyboard focus, opening and closing.
   - Not a difference - made-up data, what the ticket names as out of scope, and where the product documents or the rules of the stack demand something else than the mockup.
   - Accept only if every acceptance criterion is met and nothing is left that a person would notice with both side by side, or that gets in their way.

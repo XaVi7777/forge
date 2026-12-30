@@ -20,5 +20,5 @@ esac
 echo "made in the container" > made-by-agent.txt
 echo '{"type":"system","subtype":"init"}'
 limit_event allowed 4102444800 4102790400
-printf '{"type":"result","is_error":false,"result":"token=%s key=%s args=%s","usage":{"input_tokens":1,"output_tokens":2},"total_cost_usd":0.01,"modelUsage":{"fake-model":{}}}\n' \
-  "${CLAUDE_CODE_OAUTH_TOKEN:-none}" "${ANTHROPIC_API_KEY:-none}" "$(echo "$*" | tr -d '"\\')"
+printf '{"type":"result","is_error":false,"result":"token=%s key=%s background=%s args=%s","usage":{"input_tokens":1,"output_tokens":2},"total_cost_usd":0.01,"modelUsage":{"fake-model":{}}}\n' \
+  "${CLAUDE_CODE_OAUTH_TOKEN:-none}" "${ANTHROPIC_API_KEY:-none}" "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-on}" "$(echo "$*" | tr -d '"\\')"
