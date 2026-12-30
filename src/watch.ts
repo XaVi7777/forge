@@ -12,11 +12,11 @@ import type { Tracker } from "./tracker.ts";
 
 /**
  * Where a feature is. `planning` is saved before the planner starts, so that a failure on the way does
- * not choose again and does not lose `said`, the answers no plan has taken in yet. The last three wait for a human's answer in the thread of `comment`:
- * `questions` of the plan, tickets that are `stuck`, product `documents` that changed during the run.
+ * not choose again and does not lose `said`, the answers no plan has taken in yet. The last two wait for a human's answer in the thread of `comment`:
+ * `questions` of the plan, tickets that are `stuck`.
  */
 interface Progress {
-  stage: "planning" | "running" | "delivered" | "questions" | "stuck" | "documents";
+  stage: "planning" | "running" | "delivered" | "questions" | "stuck";
   title: string;
   epic?: string;
   comment?: string;
@@ -55,7 +55,7 @@ export interface WatchDeps extends CallerDeps {
   owners?: Owners;
   /** A planner for a feature, with the product documents as they are now. */
   planner: (feature: string) => Promise<Pick<ReturnType<typeof createPlanner>, "draft" | "approve">>;
-  /** Works through an epic; `decision` is a human's answer about changed documents. */
+  /** Works through an epic; `decision` accepts changed documents. */
   run: (epic: string, decision?: "accept" | "keep") => Promise<EpicSummary>;
   /** Hands over a checked epic: a line per repository, and whether all of it is merged. */
   deliver: (epic: string, feature: Pick<Feature, "id" | "title">, remarks: string[]) => Promise<Delivery>;
@@ -126,7 +126,7 @@ export function createWatcher(deps: WatchDeps) {
   async function enter(id: string, next: Progress, body: string, move?: string, areas: unknown[] = [null]): Promise<void> {
     const comment = randomUUID();
     state!.features[id] = { ...next, comment };
-    const waits = ["questions", "stuck", "documents"].includes(next.stage) && !next.threadless;
+    const waits = ["questions", "stuck"].includes(next.stage) && !next.threadless;
     state!.outbox.push({ issue: id, comment, body: clean(body), ...(waits ? { tags: tagsOf(areas) } : {}) });
     if (move) state!.outbox.push({ issue: id, status: move });
     delete state!.nothingIn;
@@ -175,13 +175,15 @@ export function createWatcher(deps: WatchDeps) {
   }
 
   /** Runs the epic of a feature and reports how it ended. */
-  async function work(id: string, feature: Progress, decision?: "accept" | "keep"): Promise<void> {
+  async function work(id: string, feature: Progress, decision?: "accept"): Promise<void> {
     const epic = feature.epic!;
     log(`${id}: running ${epic}`);
     const summary = await deps.run(epic, decision);
     if (summary.stopped === "accounts_rejected") throw new NoAccount("The token of every account is rejected");
     if (summary.stopped === "knowledge_changed") {
-      return enter(id, { ...feature, stage: "documents" }, "The product documents changed while Forge was working on this feature. Reply in this thread with one word: `accept` to use the new versions for the remaining tickets, or `keep` to finish on the old ones.");
+      // The new versions are what the product wants now. What closed tickets miss, the check of the epic finds.
+      await enter(id, feature, "The product documents changed. Forge goes on with the new versions and checks the finished feature against them.");
+      return work(id, feature, "accept");
     }
     const left = await tracker.list(epic);
     if (summary.accepted) {
@@ -226,7 +228,7 @@ export function createWatcher(deps: WatchDeps) {
   /** Takes up a feature whose question was answered. True if there was one. */
   async function resume(): Promise<boolean> {
     for (const [id, feature] of Object.entries(state!.features)) {
-      if (!["questions", "stuck", "documents"].includes(feature.stage)) continue;
+      if (!["questions", "stuck"].includes(feature.stage)) continue;
       const answer = await answerTo(feature);
       if (!answer) continue;
       log(`${id}: answered`);
@@ -234,13 +236,9 @@ export function createWatcher(deps: WatchDeps) {
         state!.features[id] = { stage: "planning", title: feature.title, said: [feature.said, answer].filter(Boolean).join("\n\n") };
         await save();
         await plan(id, state!.features[id]);
-      } else if (feature.stage === "stuck") {
+      } else {
         for (const t of await tracker.list(feature.epic!)) if (t.status === "blocked") await tracker.reopen(t.id, answer);
         await enter(id, { ...feature, stage: "running" }, "Forge continues with your answer.");
-      } else {
-        const words = answer.toLowerCase().match(/\b(accept|keep)\b/g) ?? [];
-        if (new Set(words).size !== 1) await enter(id, feature, "Forge did not understand the answer. Reply in this thread with one word: `accept` or `keep`.");
-        else await work(id, feature, words[0] as "accept" | "keep");
       }
       return true;
     }

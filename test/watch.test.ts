@@ -169,18 +169,14 @@ test("tickets that failed for good are asked about, and the answer gives them ne
   assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
-test("changed documents are decided by a word in the thread", async () => {
+test("when the product documents change, Forge goes on with the new versions and says so, without asking", async () => {
   const w = await watching([issue("MOD-3")], ["MOD-3", plan(["a"])]);
   const watcher = w.open();
   await watcher.step();
   w.ends.push({ closed: 0, blocked: 0, stopped: "knowledge_changed", accepted: false, remarks: [] });
   await watcher.step();
-  w.say("Hm, accept or keep?");
-  await watcher.step();
-  assert.match(w.linear.comments.at(-1)!.body, /did not understand/);
-  w.say("Keep");
-  await watcher.step();
-  assert.equal(w.runs.at(-1)!.decision, "keep");
+  assert.ok(w.linear.comments.some((c) => /documents changed/.test(c.body) && !/reply/i.test(c.body)));
+  assert.deepEqual(w.runs.map((r) => r.decision), [undefined, "accept"]);
   assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
 });
 
