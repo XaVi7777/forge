@@ -330,7 +330,7 @@ commanders: [ivan]
 
 ### 9.1 Knowledge base
 
-The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, or files of the service repository. Files of a code repository need no source: agents see them in the worktree.
+The knowledge base (FR-72) is declared in `product.yaml` (11.1). A source is one Linear document, the documents of a Linear project or issue filtered by a title prefix, files of the service repository, or files of another repository that the orchestrator reads (`repo`, at a pinned `ref`). Files of a code repository need no source: agents see them in the worktree.
 
 - **Fetching.** The orchestrator reads the documents outside the sandbox when a run of an epic first starts and saves them as Markdown in `knowledge/<epic>/` of the data folder. This snapshot, not Linear, is what agents get until a human accepts a newer version. If a source cannot be read or gives no document, the run does not start.
 - **Accepted documents only.** A source may name the text its documents must begin with (`starts_with`), for example `**Status:** accepted`. A document that begins differently is not given to agents, and the log names it. One that becomes accepted or stops being accepted during a run is a change like any other.
@@ -475,7 +475,7 @@ knowledge:                                        # optional (9.1)
     linear: { document: <id> }
     roles: [researcher, planner]
   - id: contracts
-    files: "contracts/**"                         # in the service repository
+    files: "contracts/**"                         # in the service repository; with `repo: <git URL>` and `ref: <tag>` in another one
     roles: [planner, executor, verifier]
 repos:
   - id: web

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { glob, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { glob, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { execOk } from "./exec.ts";
 import type { LinearClient, LinearQuery } from "./linear.ts";
 import { KNOWLEDGE_DIR } from "./sandbox.ts";
 
@@ -11,8 +13,12 @@ export interface KnowledgeSource {
   /** The roles that get its documents. */
   roles: string[];
   linear?: LinearQuery;
-  /** A glob in the product service repository. */
+  /** A glob in the product service repository, or in `repo`. */
   files?: string;
+  /** Another git repository to take `files` from: read by the orchestrator, agents get only the files. */
+  repo?: string;
+  /** The branch or tag of `repo`; without it, the default branch. */
+  ref?: string;
   /** Only documents that begin with this text are given to agents. */
   starts_with?: string;
 }
@@ -55,6 +61,8 @@ export interface KnowledgeOptions {
   linear: () => Pick<LinearClient, "documents">;
   /** A human's answer to a change: take the new versions, or go on with the snapshot. */
   decision?: "accept" | "keep";
+  /** What git needs to read a private `repo`. */
+  gitEnv?: NodeJS.ProcessEnv;
   log?: (message: string) => void;
 }
 
@@ -77,8 +85,10 @@ function checkSources(sources: KnowledgeSource[]): void {
     if (seen.has(s.id)) fail("the id is used twice");
     seen.add(s.id);
     if (!Array.isArray(s.roles) || !s.roles.every((r) => /^[\w-]+$/.test(r)) || s.roles.length === 0) fail("roles must list role ids");
+    if (s.repo && !s.files) fail("repo needs files");
+    if (s.ref && !s.repo) fail("ref needs repo");
     if (Boolean(s.linear) === Boolean(s.files)) fail("needs either linear or files");
-    if (s.files && /^([/\\]|\w:)|(^|[/\\])\.\.([/\\]|$)/.test(s.files)) fail("files must stay inside the service repository");
+    if (s.files && /^([/\\]|\w:)|(^|[/\\])\.\.([/\\]|$)/.test(s.files)) fail(`files must stay inside the ${s.repo ? "" : "service "}repository`);
     if (s.linear && [s.linear.document, s.linear.project, s.linear.issue].filter(Boolean).length !== 1) {
       fail("linear needs exactly one of document, project, issue");
     }
@@ -127,14 +137,26 @@ export async function openKnowledge(opts: KnowledgeOptions): Promise<Knowledge> 
     if (source.linear) {
       return (await linear!.documents(source.linear)).map((d) => doc(d.id, d.title, d.updatedAt, d.content ?? ""));
     }
-    const docs: KnowledgeDocument[] = [];
-    for await (const f of glob(source.files!, { cwd: opts.serviceDir })) {
-      const path = join(opts.serviceDir, f);
-      if (!(await stat(path)).isFile()) continue;
-      const id = f.replaceAll("\\", "/");
-      docs.push(doc(id, id, null, await readFile(path, "utf8")));
+    if (!source.repo) return files(opts.serviceDir);
+    // Links are checked out as plain files: one must not lead to a file of this computer.
+    const clone = await mkdtemp(join(tmpdir(), "forge-source-"));
+    try {
+      await execOk("git", ["-c", "core.autocrlf=false", "-c", "core.symlinks=false", "clone", "-c", "core.symlinks=false", "-q", "--depth", "1", ...(source.ref ? ["--branch", source.ref] : []), "--", source.repo, clone], { env: { ...process.env, ...opts.gitEnv } });
+      return await files(clone);
+    } finally {
+      await rm(clone, { recursive: true, force: true });
     }
-    return docs;
+
+    async function files(root: string): Promise<KnowledgeDocument[]> {
+      const docs: KnowledgeDocument[] = [];
+      for await (const f of glob(source.files!, { cwd: root })) {
+        const path = join(root, f);
+        if (!(await stat(path)).isFile()) continue;
+        const id = f.replaceAll("\\", "/");
+        docs.push(doc(id, id, null, await readFile(path, "utf8")));
+      }
+      return docs;
+    }
   }
 
   async function fetchAll(): Promise<{ documents: KnowledgeDocument[]; skipped: KnowledgeDocument[]; empty: string[] }> {

@@ -563,6 +563,11 @@ knowledge:
   - id: contracts
     files: "contracts/**"                                 # в сервисном репозитории
     roles: [executor, verifier]
+  - id: infra
+    repo: https://github.com/org/infra-core.git           # другой репозиторий; агенты получат только эти файлы
+    ref: v1.2.0                                           # ветка или тег; без него — ветка по умолчанию
+    files: "{README.md,docs/**}"
+    roles: [planner, executor]
 ```
 
 - `roles` — кому давать документы. Роли: `planner`, `executor`, `epic-verifier`, `security-reviewer` и `verifier`.
