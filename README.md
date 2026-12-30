@@ -6,7 +6,7 @@ Forge is a platform for autonomous software development. It takes a product's PR
 
 A human takes part at two points: answering the questions only people can answer, and releasing `dev` into `main`.
 
-> **Status: early development, build stage 2 of 6.** Started once, Forge can choose a feature in Linear, split it into tickets, turn them into merged, checked commits, ask its questions in Linear, check the finished feature as a whole and merge it into `dev`. The way from Linear to the merge as a whole has been tried only in automated tests. It cannot yet audit the input documents or try the product in a browser. See [What works today](#what-works-today). Forge is the working name.
+> **Status: early development, build stage 2 of 6.** Started once, Forge can choose a feature in Linear, split it into tickets, turn them into merged, checked commits, ask its questions in Linear, check the finished feature as a whole and merge it into `dev`. The way from Linear to the merge as a whole has been tried only in automated tests. It cannot yet audit the input documents or try the product as a user would, with its data. See [What works today](#what-works-today). Forge is the working name.
 
 ## Contents
 
@@ -81,7 +81,7 @@ flowchart LR
 | 5. Ticket | **Works.** Executor in a container, then the project's own check commands |
 | 6. Verification | **Works**, on the ticket and its diff; off by default, because the epic is reviewed as a whole. Related e2e scenarios, rules and pitfalls are not verifier input yet |
 | 7. Merge queue | **Works.** Rebase onto the fresh epic branch, repeat checks, one commit per ticket. E2e scenarios are not re-run yet |
-| 8. Epic | **Works in part**: the project's commands, a check against the requirements and a security review; findings become tickets. No browser, e2e, invariants or mutation tests yet |
+| 8. Epic | **Works in part**: the project's commands, a check against the requirements and a security review; a comparison with the mockups in a browser; findings become tickets. No e2e, invariants or mutation tests yet |
 | 9. Acceptance | **Works**: pull request and merge into `dev`; tried with a stand-in for GitHub only |
 | 10. Release | Done by a human |
 | Parallel tickets | **Works**, up to 4 at a time by default |
@@ -153,7 +153,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 git clone https://github.com/XaVi7777/forge.git
 cd forge
 npm install          # dependencies; also enables the git hooks of this repository
-npm run agent-image  # builds the sandbox image forge-agent:1 (about 1 GB)
+npm run agent-image  # builds the sandbox image forge-agent:2 (about 2 GB, with a browser)
 ```
 
 Check the installation (about 7 minutes; needs Docker running and internet):
@@ -229,11 +229,15 @@ repos:
       typecheck: "npm run typecheck"
       lint: "npm run lint"
       test: "npm test"
+    design:                       # optional: for a repository with a user interface
+      mockups: design             # the folder of the approved mockups, HTML files, in the repository
+      start: "npm start"          # serves the built product
+      url: "http://localhost:3000"
 budgets:
   ticket_minutes: 60              # optional: time budget of one attempt
 ```
 
-For the example leave only `test: "npm test"` in `commands`. The commands run inside the sandbox container, in the ticket's working copy.
+For the example leave only `test: "npm test"` in `commands` and no `design`. The commands run inside the sandbox container, in the ticket's working copy.
 
 ### 5. Write the plan and load it into beads
 
@@ -396,6 +400,8 @@ stateDiagram-v2
 
 **The epic as a whole (gate 8).** When every ticket is closed, the epic branch takes in the newest `dev`, and all commands run on it, `lint` included. Then two agents of the tier `strong` read the whole change, read-only: one compares it with the feature and the criteria of every ticket, the other looks for security problems. What must be fixed becomes new tickets, one per file, and the check starts over, up to `limits.epic_rounds` times (3); after that the tickets are blocked and Forge asks you. Smaller remarks are listed in the pull request.
 
+If the repository has `design` in the project profile, a third agent then opens the mockups and the running product in a browser, compares pictures of both at every width and theme, and reports the differences in the same way. The pictures are kept in `evidence/`. Tickets cannot change the mockups: such a ticket is returned.
+
 **Checking every ticket.** With `tickets.review: true` a ticket also passes the commands and a verifier with a clean context before the merge queue (gates 5 and 6). It is slower and spends more, and finds mistakes earlier.
 
 When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) the ticket is **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
@@ -490,7 +496,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `watch.quiet_seconds` | 60 | How long nobody must have added to an answer before it is taken |
 | `watch.retry_minutes` | 15 | The longest pause between tries while something keeps failing |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
-| `sandbox.image` | `forge-agent:1` | The image agents and checks run in |
+| `sandbox.image` | `forge-agent:2` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
 | `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
 | `limits.epic_rounds` | 3 | Checks of a whole epic that may end in new tickets before you are asked |
@@ -595,7 +601,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 - If `dev` conflicts with a finished epic, a human has to merge it into the epic branch in Forge's clone; the log says where.
 - `forge watch` comments under the name of the key's owner, and Linear does not notify people of their own comments. Use a key of another user, or Linear's notifications in Slack. Only replies written in Linear by a user are read.
 - Pull requests are opened only on GitHub. For other repositories the result is a local branch in Forge's clone.
-- Checks are the project's own commands and the reviews by agents. No e2e scenarios, browser QA, mutation tests, coverage thresholds or secret scanner yet.
+- Checks are the project's own commands and the reviews by agents. In a browser only the look is compared, with made-up data: the product's own API and database do not run. No e2e scenarios, mutation tests, coverage thresholds or secret scanner yet.
 - Tickets that edit the same files are not kept apart: they collide in the merge queue and one is returned, which costs an attempt.
 - Several repositories of one product have not been tried.
 - No product secrets and no per-agent database or ports: tickets whose checks need real keys or a running database will not pass.
@@ -609,7 +615,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 
 | Message or symptom | Cause and fix |
 |---|---|
-| `Sandbox image forge-agent:1 is not available` | Run `npm run agent-image`. Docker must be running |
+| `Sandbox image forge-agent:2 is not available` | Run `npm run agent-image`. Docker must be running |
 | `No accounts: add a line ACCOUNT_TOKEN_<id>=<token> …` | Put the token into `.env` of the data folder as in the quick start. Files `accounts/<id>.token` of older versions are no longer read |
 | `Key file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |

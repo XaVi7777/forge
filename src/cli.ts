@@ -123,6 +123,7 @@ async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal
   return completeEpic({
     ...common, runTickets: orchestrator.run,
     reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],
+    designer: await loadRole("design-reviewer"),
     sleepUntil: async (at) => void (await sleep(Math.max(0, at.getTime() - Date.now()))),
   });
 }
