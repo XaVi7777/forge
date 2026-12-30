@@ -30,6 +30,13 @@ function resetsAt(events: any[]): string | undefined {
   return seconds.length ? new Date(Math.max(...seconds) * 1000).toISOString() : undefined;
 }
 
+const TASK_FILE = "/tmp/task.md";
+/**
+ * Puts the task into a file of the container before the agent starts. In its arguments the agent would kill
+ * itself: `pkill -f next` ends every process with "next" in the command line, and the task may say it.
+ */
+const WITH_TASK = `printf %s "$FORGE_TASK" > ${TASK_FILE}; unset FORGE_TASK; exec "$@"`;
+
 /**
  * Runs Claude Code in headless mode inside the sandbox, on a subscription.
  * An account's token comes from `claude setup-token`. It is the only
@@ -52,16 +59,16 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       const r = await opts.sandbox.run(
         req.workdir,
         // The stream carries the same result record as `--output-format json`, plus the limit events.
-        ["claude", "-p", ...(req.role.done
+        [...(req.role.done ? ["sh", "-c", WITH_TASK, "sh"] : []), "claude", "-p", ...(req.role.done
           // Claude Code goes on until the condition holds, judged after every answer. The condition is short, so the task goes beside it.
-          ? [`/goal ${req.role.done}`, "--append-system-prompt", req.task]
+          ? [`/goal ${req.role.done}`, "--append-system-prompt-file", TASK_FILE]
           : [req.task]), ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
          "--tools", tools.join(","),
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
-        { env: { CLAUDE_CODE_OAUTH_TOKEN: token }, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
+        { env: { CLAUDE_CODE_OAUTH_TOKEN: token, ...(req.role.done ? { FORGE_TASK: req.task } : {}) }, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });

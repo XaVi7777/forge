@@ -88,6 +88,13 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   assert.doesNotMatch(probe.stdout, /outside\.txt|docker\.sock/);
 });
 
+test("no process of the container shows the task in its command line, so an agent that kills processes by name does not hit itself", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const task = "start next, it's $HOME `id`";
+  const result = await adapter.run({ ...(await request(await tempDir(), task)), role: { ...ROLE, done: "it is done" } });
+  assert.equal(result.summary, `task=${task} seen=0 env=none`);
+});
+
 test("a role without a writing tool gets the worktree read-only", async () => {
   const workdir = await tempDir();
   await writeFile(join(workdir, "code.txt"), "the diff");

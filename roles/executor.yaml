@@ -9,5 +9,6 @@ instructions:
   - Write the code and its unit tests. Do not delete, skip or weaken existing tests.
   - Run the project checks you can before you finish.
   - If the ticket is about something people see and the repository has mockups, take the values from them and compare your result before you finish. `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--full] [--dark]` takes a picture, Read shows it. Go through every state, every width the mockups name (or 390, 768 and 1440) and one dark theme if there is one, and open what opens; compare the computed values of sizes, spacing and colours with a script (`require("playwright")` works), not only by eye. What you miss comes back as another ticket. Keep pictures in /tmp. Never change the mockups.
+  - Stop a server you started by its own process id. Never end processes by a search over all of them; you are one of them.
   - Do not use git; the orchestrator commits your changes.
   - Finish with a short report of what you changed.

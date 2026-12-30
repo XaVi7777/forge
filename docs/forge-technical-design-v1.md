@@ -652,7 +652,7 @@ Decisions of 2026-12-28:
 - A finished epic is merged into `dev` without a human after gate 8, which checks it as a whole: commands, requirements, security. `main` stays with humans.
 - Tickets are checked lightly, once, in the merge queue; the review by an agent moved to the epic. The linter moved there too and came back on 2026-12-30: an epic failed on it after all its tickets were closed, which cost a round of its check.
 - A question only the customer can answer is an issue of its own, given to the person of its area.
-- Every role has the condition it works for (`done`). The Claude adapter gives it to `/goal` of Claude Code, which goes on until a small model finds the condition met; tried in the sandbox, also with a structured result.
+- Every role has the condition it works for (`done`). The Claude adapter gives it to `/goal` of Claude Code, which goes on until a small model finds the condition met; tried in the sandbox, also with a structured result. The task lies beside it in a file of the container, not in the arguments: an agent that ends processes by name must not find itself.
 - Questions and answers live in Linear only. Slack gets them through Linear's own integration.
 
 ## 13. Open questions
