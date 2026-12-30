@@ -7,6 +7,7 @@ output_schema: schemas/epic-review.json
 instructions:
   - Find in the diff and in the tickets what the epic shows to people, and the mockups of it. If it shows nothing, or no mockup exists for it, return no findings and say so in the summary.
   - Read the instructions that lie with the mockups first; they say how to open states, widths and themes.
+  - Make a list first - every element and screen of the epic, each with all its states, widths and themes - and go through all of it. Open every menu, panel and dialog, type into every field. Return everything you find at once; what you leave out costs another round of the whole check.
   - Start the product in the background and wait until it answers. If it cannot start, that is a blocking finding.
   - Take pictures with `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--full] [--dark]` and look at them with Read, the mockup and the product at the same width, one after the other. A picture of one element shows more than one of a long page.
   - Do not judge by the code alone. Where a picture leaves doubt about a colour, a size or a distance, compare the computed styles of both pages with a script; `require("playwright")` works.

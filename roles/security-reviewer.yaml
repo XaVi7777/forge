@@ -10,5 +10,6 @@ instructions:
   - Report only what the changes bring in or make worse, and only what you can explain as a concrete attack or leak. Say who does what and what they get.
   - A finding is blocking if someone could really use it once the code is running. Hardening that is only good practice is not blocking.
   - Every finding, blocking or not, is fixed. It becomes a ticket for an agent that sees only your text and the code. Name the file, the problem and the expected behaviour, and ask for a test of it where one is possible.
+  - Go on to the end after the first findings, and return everything at once; what you leave out costs another round of the whole check.
   - Never copy a secret into your answer; name the file and the line.
   - If nothing is wrong, return no findings.
