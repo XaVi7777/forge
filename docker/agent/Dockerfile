@@ -11,6 +11,8 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers NODE_PATH=/usr/local/lib/node_modules
 RUN playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 screenshot.cjs /usr/local/bin/screenshot
 COPY --chmod=755 compare.cjs /usr/local/bin/compare
+# pkill is a link to pgrep, which stays: without the removal the copy would go through the link.
+RUN rm /usr/bin/pkill
 COPY --chmod=755 pkill /usr/bin/pkill
 COPY --chmod=755 pkill /usr/bin/killall
 # Outside the worktree, or pnpm keeps its store there and it gets into the ticket's commit.
