@@ -69,6 +69,11 @@ export interface LinearClient {
   /** Throws if nobody has this display name. */
   user(name: string): Promise<{ id: string; url: string }>;
   ask(question: Question): Promise<void>;
+  /**
+   * Takes an issue for one of several Forges on the same team: the first comment with this `id` wins.
+   * `key` is the part of `body` that tells whose it is. True if the issue is ours, also when asked again.
+   */
+  claim(issue: string, id: string, body: string, key: string): Promise<boolean>;
   /** What was answered to questions, by the UUID of the issue; a question that is still open is not there. */
   answers(ids: string[]): Promise<Map<string, string>>;
   /** The issues of a team (by its key, such as MOD) that nobody has started. */
@@ -197,6 +202,17 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
         const said = n.comments.nodes.sort((a: any, b: any) => a.createdAt.localeCompare(b.createdAt)).map((c: any) => c.body);
         return [n.id, [`Question: ${n.title}`, n.description, "Answer:", ...(said.length > 0 ? said : ["closed without a comment: go on as recommended"])].join("\n")];
       }));
+    },
+    async claim(issue, id, body, key) {
+      const read = async () => (await request(`query ($id: ID!) { comments(filter: { id: { eq: $id } }) { nodes { id body } } }`, { id })).comments.nodes[0];
+      let failed: unknown;
+      if (!(await read())) {
+        // Linear refuses a second comment with the same id; who was first is read below.
+        await request(`mutation ($input: CommentCreateInput!) { commentCreate(input: $input) { success } }`, { input: { id, issueId: issue, body } }).catch((e) => (failed = e));
+      }
+      const comment = await read();
+      if (!comment) throw failed ?? new Error(`Linear did not keep the comment that takes ${issue}`);
+      return comment.body.includes(key);
     },
     async comment(issue, id, body, tags = []) {
       // A list, because asking for one comment that does not exist is an error.

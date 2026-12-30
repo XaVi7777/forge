@@ -380,14 +380,16 @@ If there was nothing to do, it looks again in a minute (proposed; `--poll`, `FOR
 
 | What happens | In the feature | Continues |
 |---|---|---|
-| The plan has no blocking questions | The plan as a comment, status "in progress" | At once |
+| A feature is chosen | A comment that takes it, status "in progress" | At once |
+| The plan has no blocking questions | The plan as a comment | At once |
 | The plan has blocking questions, or none could be made | The questions with recommended answers; those to the customer as issues of their own | After a reply in the thread, and when every issue to the customer is finished |
 | Tickets were blocked after all their attempts | The tickets with their reasons | After a reply; it is added to the blocked tickets, which get new attempts |
 | The product documents changed (9.1) | A question | After the reply `accept` or `keep` |
 | The epic passed gate 8 | Links to the merged pull requests and the remarks, status "done" | |
 | The same, but a human has to merge | Links to the pull requests, status "awaiting acceptance" | A human merges |
 
-- One feature is built at a time; a feature that waits for an answer does not hold the others. Epics start from the `dev` of the repositories, so a feature that builds on one that is not merged yet must be marked as blocked by it in Linear.
+- Several Forges can work on one team, each with a data folder of its own, also with the same key of Linear. The first comment with an id made from the issue takes the feature (that Linear refuses a second one with the same id: to verify); whoever finds the comment of another Forge chooses again. Comments about blockers and the issues to the customer that come from a choice have such ids too, so they appear once. All of them must have this version. A taken feature is not handed over: if its Forge is gone, a human finishes it.
+- One feature is built at a time by one Forge; a feature that waits for an answer does not hold the others. Epics start from the `dev` of the repositories, so a feature that builds on one that is not merged yet must be marked as blocked by it in Linear.
 - Issues to the customer have the label `linear.customer_label`, are assigned to the person of their area from `owners.yaml` and block the feature. That person brings the answer back as a comment and closes the issue. Without the label or `owners.yaml` such questions are asked in the feature. Comments that wait for people begin with a mention of the person of the area.
 - Hand-over (gate 9): the epic branch is pushed, a pull request opened into `dev` and merged when the workflows of the repository are green and `dev` has not changed since gate 8; if it has, gate 8 runs again. Of several repositories either all are merged or, if one cannot be, none; between two merges a failure can still leave only some merged. A human merges if a workflow failed, or if there is no `dev`: then the pull request goes into the default branch. For a repository that is not on GitHub the comment names the local branch.
 - State: `watch.json` in the data folder, saved before each step: the stage of every feature and the comments and statuses still to be sent. A comment gets its id from Forge, and the id is looked up before sending, so a restart neither loses nor repeats one. A crash while planning plans again; one during a run continues it (section 5).
