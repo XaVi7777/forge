@@ -74,7 +74,7 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
   const record = (verdict: "pass" | "fail", reason: string | null, evidence: string | null) =>
     journal.gateResult({ run_id: runId, ticket_id: epicId, gate: 8, verdict, reason_code: reason, evidence_path: evidence, at: new Date().toISOString() });
 
-  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string, extra: string[] = []): Promise<Finding[]> {
+  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string, extra: string[] = [], name = role.id): Promise<Finding[]> {
     const epic = await tracker.get(epicId);
     const tickets = await tracker.all(epicId);
     const documents = knowledge?.note(role.id, []);
@@ -87,25 +87,48 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
       ...tickets.flatMap((t) => ["", `## Ticket: ${t.title}`, t.description, "", "Acceptance criteria:", t.acceptance]),
     ].join("\n");
     for (let attempt = 1; attempt <= settings.limits.crashes; attempt++) {
-      const result = await call(role, epicId, workdir, task, { attempt, knowledge });
+      const result = await call(role, epicId, workdir, task, { attempt, knowledge, name });
       const findings = result.status === "done" ? parseReview(result.resultJson) : null;
       if (!findings) {
-        log(`${epicId}: no result of ${role.id} (${result.status}: ${result.summary.slice(0, 200)})`);
+        log(`${epicId}: no result of ${name} (${result.status}: ${result.summary.slice(0, 200)})`);
         continue;
       }
-      const evidence = join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-${role.id}.json`);
+      const evidence = join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-${name}.json`);
       await mkdir(join(dataDir, "evidence"), { recursive: true });
       await writeFile(evidence, JSON.stringify(result.resultJson, null, 2));
       const blocking = findings.filter((f) => f.blocking).length;
       record(blocking ? "fail" : "pass", blocking ? "CRITERIA_NOT_MET" : null, evidence);
-      log(`${epicId}: ${role.id} on ${repo.id}: ${blocking} blocking, ${findings.length - blocking} other`);
+      log(`${epicId}: ${name} on ${repo.id}: ${blocking} blocking, ${findings.length - blocking} other`);
       return findings;
     }
     throw new Error(`${role.id} gave no valid result for ${epicId} in ${settings.limits.crashes} calls`);
   }
 
-  /** The tickets the check of one repository asks for. None: it passed. From the `last` round for small findings on, only blocking ones become tickets. */
-  async function check(repo: RepoProfile, last: boolean): Promise<NewTicket[]> {
+  /**
+   * Findings as tickets. Those about one file stay together, because the reviewers often find the same and two agents
+   * must not fix it side by side; neighbouring files share a ticket, because each ticket costs an agent of its own.
+   */
+  function repairs(found: Finding[], labels: string[]): NewTicket[] {
+    const files = new Map<string | Finding, Finding[]>();
+    for (const f of found) files.set(f.file ?? f, [...(files.get(f.file ?? f) ?? []), f]);
+    const groups: Finding[][] = [];
+    for (const group of [...files.values()].sort((a, b) => (a[0]!.file ?? "").localeCompare(b[0]!.file ?? ""))) {
+      const last = groups.at(-1);
+      if (last && last.length + group.length <= settings.limits.fix_findings) last.push(...group);
+      else groups.push([...group]);
+    }
+    return groups.map((group) => ({
+      title: group.length > 1 ? `Fix ${group.length} findings: ${group[0]!.title}` : group[0]!.title, labels, reason: "CRITERIA_NOT_MET",
+      description: [
+        ...(group.length > 1 ? ["Several findings of the check of the whole epic. Fix all of them; some may describe the same problem."] : []),
+        ...group.map((f) => [...(group.length > 1 ? [`### ${f.title}`] : []), f.description, ...(f.file ? [`File: ${f.file}`] : [])].join("\n\n")),
+      ].join("\n\n"),
+      acceptance: [...new Set(group.flatMap((f) => f.acceptance))].map((a) => `- ${a}`).join("\n"),
+    }));
+  }
+
+  /** The tickets the check of one repository asks for. None: it passed, though small findings may be left as remarks. */
+  async function check(repo: RepoProfile): Promise<NewTicket[]> {
     const epic = await workspace.epic(repo);
     if (!epic) return [];
     const { workdir, commit, diff } = epic;
@@ -128,38 +151,39 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
 
     await writeFile(join(workdir, DIFF_FILE), diff);
     try {
-      const judge = async (role: RoleSpec, extra?: string[]) => {
-        const key = `${repo.id}/${role.id}`;
-        if (await passed(key, commit)) return { key, fix: [], remarks: undefined };
-        const findings = await review(role, repo, workdir, commit, extra);
-        return {
-          key, fix: findings.filter((f) => f.blocking || !last),
-          remarks: findings.filter((f) => !f.blocking).map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}: ${f.description}`),
-        };
+      const judge = async (role: RoleSpec, extra?: string[], name = role.id) => {
+        const key = `${repo.id}/${name}`;
+        return { key, findings: (await passed(key, commit)) ? undefined : await review(role, repo, workdir, commit, extra, name) };
       };
       const results = await Promise.all(reviewers.map((role) => judge(role)));
       if (repo.design && designer) {
         // After the others: it runs the product, which writes into the working copy they read.
         const { mockups, start, url } = repo.design;
-        await mkdir(join(workdir, PICTURES), { recursive: true });
-        results.push(await judge(designer, [
-          "", `Mockups: the folder \`${mockups}\`. The product is built; \`${start}\` serves it on ${url}. Save every picture into \`${PICTURES}\`.`,
-        ]));
+        // Shared out by tickets, the planned ones first: they built the elements, the later ones only repaired some.
+        const all = await tracker.all(epicId);
+        const planned = all.filter((t) => !t.metadata.finding);
+        const tickets = [...planned, ...all.filter((t) => t.metadata.finding)];
+        const parts = Math.max(1, Math.min(settings.limits.design_reviewers, planned.length));
+        results.push(...await Promise.all(Array.from({ length: parts }, async (_, part) => {
+          const pictures = parts > 1 ? `${PICTURES}/${part + 1}` : PICTURES;
+          await mkdir(join(workdir, pictures), { recursive: true });
+          return judge(designer, [
+            "", `Mockups: the folder \`${mockups}\`. The product is built; \`${start}\` serves it on ${url}. Save every picture into \`${pictures}\`.`,
+            ...(parts > 1 ? [
+              "", `${parts} reviewers share this check. Yours is only what these tickets built or changed; go through all of that, and leave the rest to the others:`,
+              ...tickets.filter((_, i) => i % parts === part).map((t) => `- ${t.title}`),
+            ] : []),
+          ], parts > 1 ? `${designer.id}-${part + 1}` : designer.id);
+        })));
         await cp(join(workdir, PICTURES), join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-pictures`), { recursive: true });
       }
-      for (const r of results) if (r.remarks && r.fix.length === 0) await pass(r.key, commit, r.remarks);
-      // One ticket per file: the reviewers often find the same, and two agents must not fix it side by side.
-      const groups = new Map<unknown, Finding[]>();
-      for (const f of results.flatMap((r) => r.fix)) groups.set(f.file ?? f, [...(groups.get(f.file ?? f) ?? []), f]);
-      return [...groups.values()].map((group) => ({
-        title: group[0]!.title, labels, reason: "CRITERIA_NOT_MET",
-        description: [
-          ...(group.length > 1 ? ["Several findings about one file; some may describe the same problem."] : []),
-          ...group.map((f) => (group.length > 1 ? `${f.title}\n${f.description}` : f.description)),
-          ...(group[0]!.file ? [`File: ${group[0]!.file}`] : []),
-        ].join("\n\n"),
-        acceptance: [...new Set(group.flatMap((f) => f.acceptance))].map((a) => `- ${a}`).join("\n"),
-      }));
+      const found = results.flatMap((r) => r.findings ?? []);
+      // Small findings are repaired together with blocking ones. Alone they do not hold the epic.
+      const repair = found.some((f) => f.blocking);
+      for (const { key, findings } of results) {
+        if (findings && (!repair || findings.length === 0)) await pass(key, commit, findings.map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}: ${f.description}`));
+      }
+      return repair ? repairs(found, labels) : [];
     } finally {
       await rm(join(workdir, DIFF_FILE), { force: true });
       await rm(join(workdir, PICTURES), { recursive: true, force: true });
@@ -175,14 +199,13 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     if (summary.stopped !== "idle" || (await tracker.list(epicId)).length > 0) return end(false);
 
     const rounds = Number((await metadata()).rounds ?? 0) + 1;
-    const last = rounds >= settings.limits.epic_rounds;
     const fixes: NewTicket[] = [];
-    for (const repo of profile.repos) fixes.push(...(await check(repo, last)));
+    for (const repo of profile.repos) fixes.push(...(await check(repo)));
     if (fixes.length === 0) return end(true);
 
     // Blocking findings are repaired for as long as it takes. Only an epic that never gets clean is a human's:
     // its tickets are created blocked, like any other that agents could not do.
-    const blocked = rounds >= settings.limits.epic_rounds_max;
+    const blocked = rounds >= settings.limits.epic_rounds;
     for (const fix of fixes) await tracker.createTicket(epicId, fix, blocked);
     await tracker.setMetadata(epicId, { rounds: blocked ? 0 : rounds });
     log(`${epicId}: ${fixes.length} tickets from the check of the epic${blocked ? ", blocked: the rounds are used up" : ` (round ${rounds})`}`);

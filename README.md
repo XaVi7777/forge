@@ -401,7 +401,7 @@ stateDiagram-v2
 3. **Merge queue (gate 7).** One ticket at a time per repository: the ticket's work becomes one commit on top of the fresh epic branch, the commands `install`, `build`, `typecheck`, `lint` and `test` of the project profile run on it in a fresh container and stop at the first failure, and the epic branch moves to the commit.
 4. **Closed.** The token totals and the notional price of the ticket are written to its metadata.
 
-**The epic as a whole (gate 8).** When every ticket is closed, the epic branch takes in the newest `dev`, and all commands run on it again. Then two agents of the tier `strong` read the whole change, read-only: one compares it with the feature and the criteria of every ticket, the other looks for security problems. Everything they find, small things too, becomes new tickets, one per file, and the check starts over. Serious findings are repaired for as long as it takes; only after `limits.epic_rounds_max` checks (12) does Forge ask you. From check number `limits.epic_rounds` (5) on small things no longer hold the epic: if only they are left, the epic is merged and `forge watch` creates an issue "Finish …" with them in Linear, which it takes up itself. Small remarks to that issue are only listed, or it would never end.
+**The epic as a whole (gate 8).** When every ticket is closed, the epic branch takes in the newest `dev`, and all commands run on it again. Then two agents of the tier `strong` read the whole change, read-only: one compares it with the feature and the criteria of every ticket, the other looks for security problems. If something serious is found, all findings, small ones too, become new tickets of up to `limits.fix_findings` findings (5), and the check starts over, as often as it takes; only after `limits.epic_rounds` checks (12) does Forge ask you. If only small things are left, the epic is merged and `forge watch` creates an issue "Finish …" with them in Linear, which it takes up itself. Small remarks to that issue are only listed, or it would never end.
 
 If the repository has `design` in the project profile, a third agent then opens the mockups and the running product in a browser, compares pictures of both at every width and theme, and reports the differences in the same way. The pictures are kept in `evidence/`. Tickets cannot change the mockups: such a ticket is returned.
 
@@ -503,8 +503,9 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `sandbox.image` | `forge-agent:2` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
 | `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
-| `limits.epic_rounds` | 5 | Checks of a whole epic after which small findings go to an issue of their own |
-| `limits.epic_rounds_max` | 12 | Checks of a whole epic after which you are asked about serious findings |
+| `limits.epic_rounds` | 12 | Checks of a whole epic after which you are asked about serious findings |
+| `limits.fix_findings` | 5 | Findings of such a check that one ticket repairs together |
+| `limits.design_reviewers` | 3 | Agents that share the comparison with the mockups |
 | `tickets.review` | `false` | Also check every ticket by itself |
 | `ticket_gate` | install, build, typecheck, lint, test | Commands for a ticket in order, each with the reason code of its failure |
 | `epic_gate` | the same | Commands for the whole epic |

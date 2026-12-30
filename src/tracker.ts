@@ -149,7 +149,7 @@ export function beadsTracker(dir: string, actor = "forge"): Tracker {
       return rows[0]?.id;
     },
     async createTicket(epicId, t, blocked) {
-      const metadata = { last_reason: t.reason, last_evidence: t.evidence ?? null };
+      const metadata = { finding: true, last_reason: t.reason, last_evidence: t.evidence ?? null };
       const { id } = JSON.parse(await ok(["create", t.title, "--parent", epicId, "--type", "task", "--description", t.description,
         "--acceptance", t.acceptance, "--labels", t.labels.join(","), "--metadata", JSON.stringify(metadata), "--json"]));
       if (blocked) await ok(["update", id, "-s", "blocked"]);
