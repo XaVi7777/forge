@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Delivery } from "./github.ts";
 import { agentCaller, NoAccount, type CallerDeps } from "./call.ts";
 import type { Owners, Profile, RoleSpec } from "./config.ts";
-import type { Candidate, Feature, LinearClient, Question } from "./linear.ts";
+import type { Candidate, Feature, LinearClient, FollowUp, Question } from "./linear.ts";
 import type { EpicSummary } from "./epic.ts";
 import type { Draft, createPlanner } from "./planner.ts";
 import type { Tracker } from "./tracker.ts";
@@ -31,7 +31,7 @@ interface Progress {
 interface State {
   features: Record<string, Progress>;
   /** What is still to be written to Linear, in order. It stays here until Linear has it. */
-  outbox: ({ issue: string; comment: string; body: string; tags?: string[] } | { issue: string; status: string } | { ask: Question })[];
+  outbox: ({ issue: string; comment: string; body: string; tags?: string[] } | { issue: string; status: string } | { ask: Question } | { followUp: FollowUp })[];
   /** The candidates among which nothing was found, so that they are not judged again until one changes. */
   nothingIn?: string;
   /** Links people were already told about, as "blocked<blocker": once is enough. */
@@ -97,6 +97,7 @@ export function createWatcher(deps: WatchDeps) {
     while (state!.outbox.length > 0) {
       const post = state!.outbox[0]!;
       if ("ask" in post) await deps.linear().ask(post.ask);
+      else if ("followUp" in post) await deps.linear().followUp(post.followUp);
       else if ("status" in post) await deps.linear().move(post.issue, post.status);
       else await deps.linear().comment(post.issue, post.comment, post.body, post.tags);
       state!.outbox.shift();
@@ -182,9 +183,17 @@ export function createWatcher(deps: WatchDeps) {
     const left = await tracker.list(epic);
     if (summary.accepted) {
       const { lines, merged } = await deps.deliver(epic, { id, title: feature.title }, summary.remarks);
+      // Not after a follow-up: reviewers always find something more, and it would never end.
+      const follow = summary.remarks.length > 0 && !/^Finish [A-Z][A-Z0-9]*-\d+: /.test(feature.title);
+      if (follow) {
+        state!.outbox.push({ followUp: {
+          id: sharedId(`remarks ${id}`), link: sharedId(`remarks link ${id}`), team: profile.linear!.team, after: id, title: clean(`Finish ${id}: ${feature.title}`),
+          description: clean(`The check of ${id} noticed this and it was not fixed there. Fix all of it.\n\n${bullets(summary.remarks)}`),
+        } });
+      }
       return enter(id, { ...feature, stage: "delivered" }, [
         merged ? "Forge finished this feature: checked as a whole, reviewed for security and merged." : "Forge finished and checked this feature. **It waits for you to merge it.**",
-        bullets(lines), ...(summary.remarks.length > 0 ? [`**Noticed, not fixed**\n${bullets(summary.remarks)}`] : []),
+        bullets(lines), ...(summary.remarks.length > 0 ? [`**${follow ? "Left for an issue of their own, which Forge takes up next" : "Noticed, not fixed"}**\n${bullets(summary.remarks)}`] : []),
       ].join("\n\n"), merged ? status.merged : status.delivered);
     }
     const blocked = await Promise.all(left.filter((t) => t.status === "blocked").map(async (t) => {

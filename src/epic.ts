@@ -28,7 +28,7 @@ export interface EpicDeps extends CallerDeps {
 export interface EpicSummary extends RunSummary {
   /** Gate 8 passed: every changed repository is checked in the state its epic branch has now. */
   accepted: boolean;
-  /** What the reviewers noticed that does not stop the epic. */
+  /** What the last check allowed noticed and nobody fixed. It does not stop the epic. */
   remarks: string[];
 }
 
@@ -103,8 +103,8 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     throw new Error(`${role.id} gave no valid result for ${epicId} in ${settings.limits.crashes} calls`);
   }
 
-  /** The tickets the check of one repository asks for. None: it passed. */
-  async function check(repo: RepoProfile): Promise<NewTicket[]> {
+  /** The tickets the check of one repository asks for. None: it passed. In the `last` round only blocking findings become tickets. */
+  async function check(repo: RepoProfile, last: boolean): Promise<NewTicket[]> {
     const epic = await workspace.epic(repo);
     if (!epic) return [];
     const { workdir, commit, diff } = epic;
@@ -129,11 +129,11 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     try {
       const judge = async (role: RoleSpec, extra?: string[]) => {
         const key = `${repo.id}/${role.id}`;
-        if (await passed(key, commit)) return { key, blocking: [], remarks: undefined };
+        if (await passed(key, commit)) return { key, fix: [], remarks: undefined };
         const findings = await review(role, repo, workdir, commit, extra);
         return {
-          key, blocking: findings.filter((f) => f.blocking),
-          remarks: findings.filter((f) => !f.blocking).map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}`),
+          key, fix: findings.filter((f) => f.blocking || !last),
+          remarks: findings.filter((f) => !f.blocking).map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}: ${f.description}`),
         };
       };
       const results = await Promise.all(reviewers.map((role) => judge(role)));
@@ -146,10 +146,10 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
         ]));
         await cp(join(workdir, PICTURES), join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-pictures`), { recursive: true });
       }
-      for (const r of results) if (r.remarks && r.blocking.length === 0) await pass(r.key, commit, r.remarks);
+      for (const r of results) if (r.remarks && r.fix.length === 0) await pass(r.key, commit, r.remarks);
       // One ticket per file: the reviewers often find the same, and two agents must not fix it side by side.
       const groups = new Map<unknown, Finding[]>();
-      for (const f of results.flatMap((r) => r.blocking)) groups.set(f.file ?? f, [...(groups.get(f.file ?? f) ?? []), f]);
+      for (const f of results.flatMap((r) => r.fix)) groups.set(f.file ?? f, [...(groups.get(f.file ?? f) ?? []), f]);
       return [...groups.values()].map((group) => ({
         title: group[0]!.title, labels, reason: "CRITERIA_NOT_MET",
         description: [
@@ -173,16 +173,16 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
       ({ ...summary, ...total, accepted, remarks: [...new Set(Object.values(((await metadata()).remarks ?? {}) as Record<string, string[]>).flat())] });
     if (summary.stopped !== "idle" || (await tracker.list(epicId)).length > 0) return end(false);
 
+    const rounds = Number((await metadata()).rounds ?? 0) + 1;
+    const last = rounds >= settings.limits.epic_rounds;
     const fixes: NewTicket[] = [];
-    for (const repo of profile.repos) fixes.push(...(await check(repo)));
+    for (const repo of profile.repos) fixes.push(...(await check(repo, last)));
     if (fixes.length === 0) return end(true);
 
     // Out of rounds: the tickets are created blocked, so that a human decides about them like about any other.
-    const rounds = Number((await metadata()).rounds ?? 0) + 1;
-    const blocked = rounds >= settings.limits.epic_rounds;
-    for (const fix of fixes) await tracker.createTicket(epicId, fix, blocked);
-    await tracker.setMetadata(epicId, { rounds: blocked ? 0 : rounds });
-    log(`${epicId}: ${fixes.length} tickets from the check of the epic${blocked ? ", blocked: the rounds are used up" : ` (round ${rounds})`}`);
-    if (blocked) return { ...(await end(false)), blocked: total.blocked + fixes.length };
+    for (const fix of fixes) await tracker.createTicket(epicId, fix, last);
+    await tracker.setMetadata(epicId, { rounds: last ? 0 : rounds });
+    log(`${epicId}: ${fixes.length} tickets from the check of the epic${last ? ", blocked: the rounds are used up" : ` (round ${rounds})`}`);
+    if (last) return { ...(await end(false)), blocked: total.blocked + fixes.length };
   }
 }

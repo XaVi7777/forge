@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentResult } from "../src/adapter.ts";
 import { loadProfile, loadRole, loadSettings, pollSeconds } from "../src/config.ts";
-import type { Candidate, Question, Reply } from "../src/linear.ts";
+import type { Candidate, FollowUp, Question, Reply } from "../src/linear.ts";
 import type { EpicSummary } from "../src/epic.ts";
 import { createPlanner, type Plan } from "../src/planner.ts";
 import { createWatcher } from "../src/watch.ts";
@@ -17,7 +17,7 @@ const plan = (keys: string[], blocking: string[] = []): Plan => ({
   tickets: keys.map((key) => ({ key, title: `Do ${key}`, repo: "app", area: "backend", depends_on: [], documents: [], description: "d", acceptance: ["works"] })),
 });
 
-const fakeLinear = (issues: Candidate[]) => ({ issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], answers: new Map<string, string>(), claims: {} as Record<string, { issue: string; key: string }>, down: false });
+const fakeLinear = (issues: Candidate[]) => ({ issues, comments: [] as { id: string; issue: string; body: string }[], replies: {} as Record<string, Reply[]>, moves: [] as string[], asked: [] as Question[], followUps: [] as FollowUp[], answers: new Map<string, string>(), claims: {} as Record<string, { issue: string; key: string }>, down: false });
 
 /** A watcher over a Linear the test edits. `answers`: what the product manager and the planner say, in turn. */
 async function watching(issues: Candidate[], answers: (string | null | Plan | Choice)[], work: (call: number) => string = (n) => `ok ${n}`, shared?: { linear: ReturnType<typeof fakeLinear> }) {
@@ -29,6 +29,7 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
     candidates: async () => (up(), linear.issues),
     user: async () => ({ id: "u", url: "u" }),
     ask: async (q: Question) => (up(), void (linear.asked.some((a) => a.id === q.id) || linear.asked.push(q))),
+    followUp: async (f: FollowUp) => (up(), void (linear.followUps.some((x) => x.id === f.id) || linear.followUps.push(f))),
     claim: async (on: string, id: string, _body: string, key: string) => (up(), (linear.claims[id] ??= { issue: on, key }).key === key),
     answers: async () => (up(), linear.answers),
     comment: async (on: string, id: string, body: string, tags: string[] = []) => {
@@ -96,6 +97,23 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.equal(await w.open().step(), false);
   assert.equal(await w.open().step(), false);
   assert.equal(w.tasks.length, 3, "the same candidates are not judged twice");
+});
+
+test("what is left after the last check of an epic becomes the next feature, once", async () => {
+  const w = await watching([issue("MOD-3")], ["MOD-3", plan(["a"])]);
+  w.ends.push({ closed: 1, blocked: 0, stopped: "idle", accepted: true, remarks: ["Two banners (a.tsx): No PIN twice"] });
+  await w.open().step();
+  await w.open().step();
+  assert.deepEqual(w.linear.followUps.map((f) => [f.title, f.after, f.team]), [["Finish MOD-3: Title MOD-3", "MOD-3", "MOD"]]);
+  assert.match(w.linear.followUps[0]!.description, /- Two banners \(a\.tsx\): \[removed\] twice/);
+  assert.match(w.linear.comments.at(-1)!.body, /issue of their own[\s\S]*Two banners/);
+
+  const last = await watching([issue("MOD-4", { title: "Finish MOD-3: Title" })], ["MOD-4", plan(["a"])]);
+  last.ends.push({ closed: 1, blocked: 0, stopped: "idle", accepted: true, remarks: ["Nicer name"] });
+  await last.open().step();
+  await last.open().step();
+  assert.deepEqual(last.linear.followUps, [], "or it would never end");
+  assert.match(last.linear.comments.at(-1)!.body, /Noticed, not fixed[\s\S]*Nicer name/);
 });
 
 test("a blocking question waits for its answer without holding other features", async () => {

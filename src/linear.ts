@@ -65,10 +65,23 @@ export interface Question {
   blocks: string;
 }
 
+/** An issue with what a finished feature left to do. It gets the project and the labels of that feature. */
+export interface FollowUp {
+  /** UUIDs of the issue and of its relation, chosen by the caller, so that a repeated call creates nothing twice. */
+  id: string;
+  link: string;
+  team: string;
+  title: string;
+  description: string;
+  /** The finished feature. It blocks the new issue until it is done. */
+  after: string;
+}
+
 export interface LinearClient {
   /** Throws if nobody has this display name. */
   user(name: string): Promise<{ id: string; url: string }>;
   ask(question: Question): Promise<void>;
+  followUp(issue: FollowUp): Promise<void>;
   /**
    * Takes an issue for one of several Forges on the same team: the first comment with this `id` wins.
    * `key` is the part of `body` that tells whose it is. True if the issue is ours, also when asked again.
@@ -192,6 +205,22 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
       if (nodes[0]?.relations.nodes.length > 0) return;
       await request(`mutation ($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
         input: { id: q.link, type: "blocks", issueId: q.id, relatedIssueId: q.blocks },
+      });
+    },
+    async followUp(f) {
+      const { nodes } = (await request(`query ($id: ID!) { issues(filter: { id: { eq: $id } }) { nodes { id inverseRelations { nodes { id } } } } }`, { id: f.id })).issues;
+      if (nodes.length === 0) {
+        const found = await request(
+          `query ($team: String!, $after: String!) { teams(filter: { key: { eq: $team } }) { nodes { id } } issue(id: $after) { labelIds project { id } } }`,
+          { team: f.team, after: f.after },
+        );
+        await request(`mutation ($input: IssueCreateInput!) { issueCreate(input: $input) { success } }`, {
+          input: { id: f.id, teamId: found.teams.nodes[0].id, title: f.title, description: f.description, labelIds: found.issue.labelIds, ...(found.issue.project ? { projectId: found.issue.project.id } : {}) },
+        });
+      }
+      if (nodes[0]?.inverseRelations.nodes.length > 0) return;
+      await request(`mutation ($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }`, {
+        input: { id: f.link, type: "blocks", issueId: f.after, relatedIssueId: f.id },
       });
     },
     async answers(ids) {

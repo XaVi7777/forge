@@ -12,7 +12,7 @@ instructions:
   - Do not judge by the code alone. Where a picture leaves doubt about a colour, a size or a distance, compare the computed styles of both pages with a script; `require("playwright")` works.
   - For states that need data or a server that is not there, answer the requests of the page yourself in a script (`page.route`), with data in the form of the project's contract.
   - Also try what a picture does not show - hover, focus by keyboard, opening and closing, what happens at narrow widths.
-  - Blocking - a missing element or state, another colour, font, size, spacing or order than in the mockup, text that is cut or overlaps, a layout that breaks at a width, an error in the console. Not blocking - differences nobody would notice, and differences of the made-up data.
+  - Blocking - a missing element or state, another colour, font, size, spacing or order than in the mockup, text that is cut or overlaps, a layout that breaks at a width, an error in the console. Not blocking - small differences that are still worth a change. Do not report differences nobody would notice, or differences of the made-up data.
   - Not a difference - what the tickets name as out of scope, and where the product documents demand something else than the mockup.
   - Do not change any file of the project.
-  - A blocking finding becomes a ticket for an agent that sees only your text and the code. Name the file of the code, the mockup file with its state, the width, and what is expected with exact values. Put everything about one element into one finding.
+  - Every finding, blocking or not, is fixed. It becomes a ticket for an agent that sees only your text and the code. Name the file of the code, the mockup file with its state, the width, and what is expected with exact values. Put everything about one element into one finding.

@@ -231,6 +231,8 @@ test("issues to choose from, comments, answers and statuses go through the Linea
         { id: "q2", title: "Open", description: "", state: { type: "unstarted" }, comments: { nodes: [] } },
       ] } };
       if (query.includes("relations {")) return { issues: { nodes: issues.filter((i) => i.id === variables.id).map(() => ({ id: "x", relations: { nodes: links } })) } };
+      if (query.includes("labelIds")) return { teams: { nodes: [{ id: "t1" }] }, issue: { labelIds: ["l7"], project: { id: "p7" } } };
+      if (query.includes("{ id inverseRelations")) return { issues: { nodes: issues.filter((i) => i.id === variables.id).map(() => ({ id: "x", inverseRelations: { nodes: links } })) } };
       if (query.includes("commentCreate")) return comments.push(variables.input), { commentCreate: { success: true } };
       if (query.includes("issueUpdate")) return { issueUpdate: { success: true } };
       if (query.includes("parent:")) return { comments: { nodes: [
@@ -267,6 +269,11 @@ test("issues to choose from, comments, answers and statuses go through the Linea
     assert.deepEqual(issues, [{ id: "q", teamId: "t1", title: "T", description: "D", labelIds: ["l1"], assigneeId: "u-artem" }]);
     assert.deepEqual(links, [{ id: "r", type: "blocks", issueId: "q", relatedIssueId: "MOD-1" }]);
     await assert.rejects(client.ask({ ...q, id: "q9", label: "Nope" }), /no label Nope/);
+    const next = { id: "f", link: "fl", team: "MOD", title: "Finish MOD-1: T", description: "D", after: "MOD-1" };
+    await client.followUp(next);
+    await client.followUp(next);
+    assert.deepEqual(issues.slice(1), [{ id: "f", teamId: "t1", title: "Finish MOD-1: T", description: "D", labelIds: ["l7"], projectId: "p7" }]);
+    assert.deepEqual(links.slice(1), [{ id: "fl", type: "blocks", issueId: "MOD-1", relatedIssueId: "f" }]);
     assert.deepEqual([...(await client.answers(["q1", "q2"]))], [["q1", "Question: Discount\nHow much?\nAnswer:\n5 percent"]]);
     assert.equal(await client.claim("MOD-1", "claim-1", "Taken by one", "one"), true);
     assert.equal(await client.claim("MOD-1", "claim-1", "Taken by one", "one"), true, "asked again after a crash");
