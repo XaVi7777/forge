@@ -362,7 +362,7 @@ npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
 3. Questions come as a comment in the issue. **Reply in the thread of that comment**; a separate comment is not read. Forge continues about a minute after your last reply, and works on other features meanwhile. A question only the customer can answer becomes an issue of its own, assigned to the person of its area: write the answer there as a comment and close it. Forge asks the same way when tickets fail for good or the product documents change.
 4. When all tickets are closed, Forge checks the feature as a whole ([below](#what-happens-to-a-ticket)) and fixes what it finds. Then **it merges it into `dev` without you**, through a pull request, once the workflows of the repository are green, and moves the issue to Done. `main` is never touched. If a workflow fails or there is no `dev`, the pull request waits for you and the issue is In Review.
 
-To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one.
+To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one. Without the mark Forge judges by the texts: it does not take a feature that needs the code of one it has started and not merged yet.
 
 If a person should review every feature after the merge, set `done: "In Review"` in `statuses`: Forge merges the feature, moves it there, and you move it to Done. Forge does not wait for that: a feature it merged no longer blocks others, because its code is in `dev`. If you send it back to another unfinished status, the features it blocks wait again.
 

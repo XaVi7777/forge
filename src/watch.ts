@@ -255,7 +255,9 @@ export function createWatcher(deps: WatchDeps) {
     const ours = all.filter((c) => !c.taken && !state!.features[c.id] && !state!.elsewhere?.includes(c.id));
     const free = ours.filter((c) => c.blockedBy.length === 0);
     const blocked = ours.filter((c) => c.blockedBy.length > 0);
-    const seen = JSON.stringify(ours);
+    // Started here, but the code is not in `dev` yet: what builds on it has to wait.
+    const underway = Object.entries(state!.features).filter(([, f]) => f.stage !== "delivered").map(([id, f]) => `- ${id}: ${f.title}`);
+    const seen = JSON.stringify([ours, underway]);
     if (ours.length === 0 || seen === state!.nothingIn) return undefined;
 
     log(`choosing among ${free.map((c) => c.id).join(", ") || "nothing"}; blocked: ${blocked.map((c) => c.id).join(", ") || "none"}`);
@@ -269,6 +271,7 @@ export function createWatcher(deps: WatchDeps) {
     const task = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Repositories: ${profile.repos.map((r) => r.id).join(", ")}`,
       `Areas of questions: ${Object.keys(deps.owners?.areas ?? {}).join(", ") || "none"}`,
+      "", "## Features in work, not merged yet", ...(underway.length > 0 ? underway : ["None."]),
       "", "## Candidates", ...(free.length > 0 ? free.map(about) : ["None."]),
       "", "## Blocked issues", ...(blocked.length > 0 ? blocked.map(about) : ["None."]),
       "", "## What blocks them", ...[...blockers.values()].map((b) => ["", `### ${b.id}: ${b.title}`, `Labels: ${b.labels.join(", ") || "none"}.`, b.description.slice(0, 2000),

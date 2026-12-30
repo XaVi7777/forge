@@ -142,6 +142,7 @@ test("a blocking question waits for its answer without holding other features", 
   const asked = w.linear.comments[0]!.id;
 
   await watcher.step(); // chooses MOD-4
+  assert.match(w.tasks[2]!, /## Features in work, not merged yet\n- MOD-3: Title MOD-3\n/, "it can see whose code is still missing");
   await watcher.step(); // builds it
   assert.deepEqual(w.linear.moves, ["MOD-3 In Progress", "MOD-4 In Progress", "MOD-4 Done"]);
 
