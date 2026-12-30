@@ -27,7 +27,7 @@ export class NoAccount extends Error {}
 export function agentCaller(deps: CallerDeps) {
   const { adapter, pool, journal, settings, dataDir, runId } = deps;
   return async function call(
-    role: RoleSpec, about: string, workdir: string, task: string, opts: { attempt?: number; knowledge?: Knowledge } = {},
+    role: RoleSpec, about: string, workdir: string, task: string, opts: { attempt?: number; knowledge?: Knowledge; /** Tells apart calls of one role at the same time. */ name?: string } = {},
   ): Promise<AgentResult> {
     for (;;) {
       const next = pool.acquire();
@@ -42,7 +42,7 @@ export function agentCaller(deps: CallerDeps) {
       const result = await adapter.run({
         workdir, role, task, modelTier: role.model_tier, model: settings.models[role.model_tier], account: next.account,
         timeoutMs: settings.limits.ticket_minutes * 60_000, knowledge: opts.knowledge?.dirFor(role.id),
-        logPath: join(dataDir, "logs", `${about}-${started.getTime()}-${role.id}.log`),
+        logPath: join(dataDir, "logs", `${about}-${started.getTime()}-${opts.name ?? role.id}.log`),
       });
       pool.report(next.account, result);
       journal.agentCall({
