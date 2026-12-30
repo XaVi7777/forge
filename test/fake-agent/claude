@@ -13,6 +13,10 @@ case "$*" in
   *LIMIT_NO_RESET*) echo '{"type":"result","is_error":true,"api_error_status":null,"result":"Claude usage limit reached"}'; exit 1 ;;
   *BROKEN*) echo '{"type":"result","is_error":true,"api_error_status":500,"result":"Internal error"}'; exit 1 ;;
 esac
+# Which processes of the container show the task in their command line.
+case "$*" in *--append-system-prompt-file*)
+  printf '{"type":"result","is_error":false,"result":"task=%s seen=%s env=%s"}\n' "$(cat /tmp/task.md)" "$(cat /proc/[0-9]*/cmdline | tr '\0' ' ' | grep -cFf /tmp/task.md)" "${FORGE_TASK:-none}"; exit 0 ;;
+esac
 echo "made in the container" > made-by-agent.txt
 echo '{"type":"system","subtype":"init"}'
 limit_event allowed 4102444800 4102790400

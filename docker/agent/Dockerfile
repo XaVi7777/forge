@@ -2,7 +2,7 @@
 # gate commands need. Runs as the host user, so the home folder is world-writable.
 FROM node:24-bookworm-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git ripgrep \
+ && apt-get install -y --no-install-recommends ca-certificates git procps ripgrep \
  && rm -rf /var/lib/apt/lists/*
 RUN npm install -g @anthropic-ai/claude-code@2.1.353 pnpm@10.34.10 playwright@1.66.1 && npm cache clean --force
 # A browser, so that agents can look at mockups and at the product. Its own sandbox cannot start in
