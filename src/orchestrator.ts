@@ -27,6 +27,8 @@ export interface OrchestratorDeps {
   role: RoleSpec;
   /** The verifier role. */
   verifier: RoleSpec;
+  /** Judges tickets that change what people see, against the mockups. */
+  lookVerifier?: RoleSpec;
   /** The product documents agents work from (FR-72), if the profile names any. */
   knowledge?: Knowledge;
   dataDir: string;
@@ -71,7 +73,7 @@ export interface RunSummary {
  * continues where the old one stopped (FR-2, FR-3).
  */
 export function createOrchestrator(deps: OrchestratorDeps) {
-  const { tracker, journal, adapter, pool, sandbox, workspace, profile, settings, role, verifier, knowledge, dataDir, epicId, runId } = deps;
+  const { tracker, journal, adapter, pool, sandbox, workspace, profile, settings, role, verifier: codeVerifier, lookVerifier, knowledge, dataDir, epicId, runId } = deps;
   const log = deps.log ?? (() => {});
   const sleepUntil = deps.sleepUntil ?? (async (at) => void (await sleep(Math.min(at.getTime() - Date.now(), MAX_TIMER_MS))));
   const timeoutMs = (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000;
@@ -104,6 +106,13 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     return repo;
   }
 
+  /** Whether the ticket changes what people see. Mistakes there are cheap to find now and dear at the end of the epic. */
+  const isVisible = async (repo: RepoProfile, id: string) => {
+    if (!lookVerifier) return false;
+    for (const path of repo.design?.paths ?? []) if ((await workspace.changesIn(repo, id, path)).length > 0) return true;
+    return false;
+  };
+
   /** The product documents a ticket names, as labels `doc:<name>` (design 11.4). */
   const documentsOf = (ticket: Ticket) => ticket.labels.filter((l) => l.startsWith("doc:")).map((l) => l.slice("doc:".length));
 
@@ -121,6 +130,12 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
     if (ticket.description) parts.push("", ticket.description);
     if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
+    const { commands } = repoOf(ticket);
+    const checks = settings.ticket_gate.flatMap(({ command }) => commands[command] ?? []);
+    parts.push(
+      "", "These commands decide whether your work is taken. The directory may lack dependencies and builds: run them in this order before you change anything, so that dependencies are there and you know what was green, and again after your last change. All of them must pass; a failure is not the environment's fault until you have found its cause.",
+      ...checks.map((c) => `- \`${c}\``),
+    );
     const documents = knowledge?.note(role.id, documentsOf(ticket));
     if (documents) parts.push("", documents);
     const rules = stackRules(role.id, [repoOf(ticket)]);
@@ -186,6 +201,8 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const ticket = await tracker.get(id);
     const repo = repoOf(ticket);
     const attempt = Number(ticket.metadata.attempts ?? 0) + 1;
+    const visible = await isVisible(repo, id);
+    const verifier = visible ? lookVerifier! : codeVerifier;
     const { workdir, commit, diff } = await workspace.review(repo, id);
     if (!diff) return sendBack(ticket, attempt, "CRITERIA_NOT_MET");
     log(`${id} in review (attempt ${attempt})`);
@@ -195,16 +212,17 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     const result = await adapter.run({
       workdir,
       role: verifier,
-      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket)), stackRules(verifier.id, [repoOf(ticket)])),
+      task: verifierTask(verifier, ticket, knowledge?.note(verifier.id, documentsOf(ticket)), stackRules(verifier.id, [repoOf(ticket)]))
+        + (visible ? `\n\nMockups: the folder \`${repo.design!.mockups}\`. The product is built; \`${repo.design!.start}\` serves it on ${repo.design!.url}. Keep pictures in /tmp.` : ""),
       modelTier: verifier.model_tier,
       model: settings.models[verifier.model_tier],
       account,
       timeoutMs,
       knowledge: knowledge?.dirFor(verifier.id),
-      logPath: join(dataDir, "logs", `${id}-${started.getTime()}-verifier.log`),
+      logPath: join(dataDir, "logs", `${id}-${started.getTime()}-${verifier.id}.log`),
     });
     pool.report(account, result);
-    // The verifier is read-only: whatever it did to the working folder or the branch is dropped.
+    // Whatever the verifier did to the working folder or the branch is dropped.
     await rm(join(workdir, DIFF_FILE), { force: true });
     await workspace.restore(repo, id, commit);
 
@@ -388,7 +406,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
 
     // The report is kept for the closing note; the verifier never sees it.
     await tracker.setMetadata(id, { report: result.summary.slice(0, 500) });
-    if (!settings.tickets.review) {
+    if (!settings.tickets.review && !(await isVisible(repo, id))) {
       await tracker.setStatus(id, "merge_queue");
       return "queued";
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execOk } from "../src/exec.ts";
@@ -169,6 +169,23 @@ test("a ticket with a green gate is reviewed by a verifier with a clean context,
     [6, "pass"],
     [7, "pass"],
   ]);
+});
+
+test("a ticket that changes the user interface is compared with the mockups at once, others wait for the check of the epic", async () => {
+  const fx = await fixture([{ key: "a", title: "Button" }, { key: "b", title: "Server", blockedBy: ["a"] }]);
+  await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "true" }\n    design: { mockups: design, start: "npm start", url: "http://localhost:3000", paths: [web] }\n`);
+  const agent = fakeAdapter(async (req) => {
+    const folder = join(req.workdir, /: Button/.test(req.task) ? "web" : "api");
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "file.txt"), "ok\n");
+  });
+  const orch = await fx.orchestrator(agent, {}, {}, {}, {}, undefined, false);
+
+  assert.deepEqual(await orch.run(), { closed: 2, blocked: 0, stopped: "idle" });
+
+  assert.deepEqual(agent.reviews.map((r) => r.role.id), ["look-verifier"]);
+  assert.match(agent.reviews[0]!.task, /: Button[\s\S]*folder `design`[\s\S]*`npm start`[\s\S]*http:\/\/localhost:3000/);
+  assert.match(agent.requests[0]!.task, /decide whether your work is taken[\s\S]*- `true`/, "the executor knows the commands of the gate");
 });
 
 test("a rejected ticket is returned unmerged, and the next attempt sees the reason code and the findings", async () => {

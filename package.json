@@ -9,7 +9,7 @@
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
     "forge": "node src/cli.ts",
-    "agent-image": "docker build -t forge-agent:3 docker/agent",
+    "agent-image": "docker build -t forge-agent:4 docker/agent",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

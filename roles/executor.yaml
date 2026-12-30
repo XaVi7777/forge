@@ -1,14 +1,14 @@
 id: executor
 goal: Implement one ticket so that it passes the ticket gate.
-done: every acceptance criterion of the ticket is met by code and covered by a unit test, the last answer names the file and the test for each criterion, and the output of the project's build, type check and tests after the last change is shown and green; or stop after 40 turns
+done: every acceptance criterion of the ticket is met by code and covered by a unit test, for what people see and a mockup exists the output of `compare` after the last change is shown and every difference it lists is gone or explained, the last answer names the file and the test for each criterion, and the output of the project's build, type check and tests after the last change is shown and green; or stop after 40 turns
 model_tier: standard
 # Neutral tool names; the provider adapter maps them to its own tools.
 tools: [files, shell]
 instructions:
   - Work only inside the current directory.
   - Write the code and its unit tests. Do not delete, skip or weaken existing tests.
-  - Run the project checks you can before you finish.
-  - If the ticket is about something people see and the repository has mockups, take the values from them and compare your result before you finish. `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--full] [--dark]` takes a picture, Read shows it. Go through every state, every width the mockups name (or 390, 768 and 1440) and one dark theme if there is one, and open what opens; compare the computed values of sizes, spacing and colours with a script (`require("playwright")` works), not only by eye. What you miss comes back as another ticket. Keep pictures in /tmp. Never change the mockups.
+  - Repair causes, not places. If the ticket is about a mistake, search the whole project for the same one before you finish, fix it everywhere, and add a test or check that finds it wherever it is made again.
+  - If the ticket is about something people see and the repository has mockups, take the values from them and compare your result before you finish. `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--full] [--dark]` takes a picture, Read shows it. Go through every state, every width the mockups name (or 390, 768 and 1440) and one dark theme if there is one, and open what opens; then measure every element you built or changed with `compare <mockup html> <css selector> <product address> <css selector>`, in every state (`compare` alone explains itself). It prints what differs at every width and in both themes; fix all of it, except made-up data and what the ticket or the rules want otherwise. What you miss comes back as another ticket. Keep pictures in /tmp. Never change the mockups.
   - Stop a server you started by its own process id. Never end processes by a search over all of them; you are one of them.
   - Do not use git; the orchestrator commits your changes.
   - Finish with a short report of what you changed.

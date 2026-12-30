@@ -10,6 +10,7 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.353 pnpm@10.34.10 playwright@1.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers NODE_PATH=/usr/local/lib/node_modules
 RUN playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY --chmod=755 screenshot.cjs /usr/local/bin/screenshot
+COPY --chmod=755 compare.cjs /usr/local/bin/compare
 # Outside the worktree, or pnpm keeps its store there and it gets into the ticket's commit.
 ENV npm_config_store_dir=/home/agent/.pnpm-store
 RUN mkdir -p /home/agent && chmod 1777 /home/agent

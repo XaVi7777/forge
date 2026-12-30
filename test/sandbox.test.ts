@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { after, before, test as nodeTest } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { claudeAdapter } from "../src/adapters/claude.ts";
@@ -86,6 +87,23 @@ test("the agent runs in a container: sees the worktree and the token, not the ho
   const probe = await sandbox.run(workdir, ["sh", "-c", `ls ${join(root, "outside.txt")} /var/run/docker.sock`]);
   assert.notEqual(probe.code, 0, "nothing outside the worktree is mounted");
   assert.doesNotMatch(probe.stdout, /outside\.txt|docker\.sock/);
+});
+
+test("the measuring of a mockup against the product names every difference, and nothing else", () => {
+  const { differences } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
+  const text = (over: object = {}, box: object = {}) => ({
+    text: "Save", at: { x: 10, y: 5, width: 40, height: 18 }, style: { "font-size": "14px", "font-family": '"Golos Text", sans-serif' },
+    box: { id: 1, at: { x: 0, y: 0, width: 60, height: 28 }, style: { "background-color": "rgb(1, 2, 3)", ...box } }, ...over,
+  });
+  const element = (...texts: object[]) => ({ size: { x: 0, y: 0, width: 60, height: 28 }, box: { opacity: "1" }, texts, shapes: [] as object[] });
+  assert.deepEqual(differences(element(text()), element(text({ style: { "font-size": "14px", "font-family": "Golos Text, Arial" } }))), [], "another fallback font is no difference");
+  assert.deepEqual(differences(element(text()), element(text({ at: { x: 12, y: 5.2, width: 40, height: 18 } }, { "background-color": "red" }), text({ text: "Extra" }))), [
+    "«Save» x: 12 px, mockup 10 px", "the box around «Save» background-color: red, mockup rgb(1, 2, 3)", "«Extra» is only in the product",
+  ]);
+  assert.deepEqual(differences(element(text()), element()), ["«Save» is only in the mockup"]);
+  const track = (radius: string) => ({ ...element(), shapes: [{ at: { x: 0, y: 9, width: 60, height: 10 }, style: { "border-top-left-radius": radius } }] });
+  assert.deepEqual(differences(track("5px"), track("6px")), ["box 1 without a text (at 0, 9) border-top-left-radius: 6px, mockup 5px"]);
+  assert.deepEqual(differences(track("5px"), element()), ["0 boxes and pictures without a text, mockup 1"]);
 });
 
 test("no process of the container shows the task in its command line, so an agent that kills processes by name does not hit itself", async () => {

@@ -119,7 +119,7 @@ async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal
     workspace: gitWorkspace(dataDir, `epic/${epicId}`, gitEnv),
     runId: `run-${new Date().toISOString()}`,
   };
-  const orchestrator = createOrchestrator({ ...common, role: await loadRole("executor"), verifier: await loadRole("verifier") });
+  const orchestrator = createOrchestrator({ ...common, role: await loadRole("executor"), verifier: await loadRole("verifier"), lookVerifier: await loadRole("look-verifier") });
   return completeEpic({
     ...common, runTickets: orchestrator.run,
     reviewers: [await loadRole("epic-verifier"), await loadRole("security-reviewer")],

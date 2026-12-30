@@ -212,7 +212,7 @@ Accounts and limits (FR-14 to FR-16). The orchestrator takes an account from the
 
 Gate 2 today (stage 2c, 12.3). `forge plan --feature <Linear issue>` gives the planner the feature, the knowledge base documents of its role and a read-only copy of the code (`dev`), and takes the plan back as data (`schemas/plan.json`): tickets, questions with a recommended answer, assumptions, what is left out and why. The orchestrator checks what needs no judgement: repositories, documents and dependencies exist, no cycles, every ticket has acceptance criteria. A plan with mistakes goes back to the planner with their list, up to `limits.attempts` calls. Then `forge watch` (9.4) accepts a plan without blocking questions by itself and asks a human about the others; its comment shows the questions, and folds the lists of tickets, assumptions and what is left out. With the command `forge plan` a human decides: remarks make a new plan (all earlier remarks stay in force), `--approve` accepts it. Accepting makes the orchestrator write the epic and its tickets to beads, all or nothing. A plan with a blocking question cannot be accepted. A feature has one epic; the epic holds the feature's id in its metadata (`feature`, FR-6). The plan reviewer, scenarios, contracts, the data model and the check of ticket size come with stage 3.
 
-Tickets today. By default (`tickets.review: false`) a ticket goes from the executor straight to the merge queue and passes the ticket gate once, there: install, build, types, linter, tests. Gates 5 and 6 of a single ticket are left out, because the whole epic is judged at gate 8; `tickets.review: true` brings them back.
+Tickets today. By default (`tickets.review: false`) a ticket goes from the executor straight to the merge queue and passes the ticket gate once, there: install, build, types, linter, tests. Gates 5 and 6 of a single ticket are left out, because the whole epic is judged at gate 8; `tickets.review: true` brings them back. The exception is a ticket that changes files under `design.paths` of the profile (11.1): it passes gate 5, and `look-verifier` judges it in a browser against the mockups, because at the end of an epic such mistakes cost a round of the whole check. The executor gets the commands of the gate in its task. `compare` in the sandbox image measures an element of a mockup and of the product at every width and theme and prints what differs; the executor and both reviewers of the look use it.
 
 Gate 8 today (`src/epic.ts`). When every ticket of the epic is closed:
 
@@ -486,7 +486,7 @@ repos:
     stacks: [web]                                 # optional: whose rules agents get (section 4)
     commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
                 test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
-    design: { mockups: design, start: "pnpm start", url: "http://localhost:3000" }   # only with a user interface: HTML mockups in the repository, how to serve the built product
+    design: { mockups: design, start: "pnpm start", url: "http://localhost:3000" }   # only with a user interface: HTML mockups in the repository, how to serve the built product; `paths: [apps/web]` names the folders of the interface, whose tickets are compared at once (7)
   - id: api
     url: git@github.com:org/product-api.git
     areas: [backend, database]
@@ -652,7 +652,7 @@ Decisions of 2026-12-28:
 - A finished epic is merged into `dev` without a human after gate 8, which checks it as a whole: commands, requirements, security. `main` stays with humans.
 - Tickets are checked lightly, once, in the merge queue; the review by an agent moved to the epic. The linter moved there too and came back on 2026-12-30: an epic failed on it after all its tickets were closed, which cost a round of its check.
 - A question only the customer can answer is an issue of its own, given to the person of its area.
-- Every role has the condition it works for (`done`). The Claude adapter gives it to `/goal` of Claude Code, which goes on until a small model finds the condition met; tried in the sandbox, also with a structured result. The task lies beside it in a file of the container, not in the arguments: an agent that ends processes by name must not find itself.
+- Every role has the condition it works for (`done`). The Claude adapter gives it to `/goal` of Claude Code, which goes on until a small model finds the condition met; tried in the sandbox, also with a structured result. The task lies beside it in a file of the container, not in the arguments: an agent that ends processes by name must not find itself. That model sees only the conversation, so the condition also asks the agent to read the file first; without it the model did not know the criteria.
 - Questions and answers live in Linear only. Slack gets them through Linear's own integration.
 
 ## 13. Open questions

@@ -31,6 +31,10 @@ function resetsAt(events: any[]): string | undefined {
 }
 
 const TASK_FILE = "/tmp/task.md";
+/** The model that judges the condition sees only the conversation, not the system prompt: without this it does not know the criteria. */
+const SHOW_TASK = `The file ${TASK_FILE} is the task. It was read whole before anything else, and the result is judged against its words: `;
+/** A longer task, such as that of a reviewer of a whole epic, would fill the context twice. */
+const SHOWN_TASK_CHARS = 20_000;
 /**
  * Puts the task into a file of the container before the agent starts. In its arguments the agent would kill
  * itself: `pkill -f next` ends every process with "next" in the command line, and the task may say it.
@@ -61,7 +65,7 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
         // The stream carries the same result record as `--output-format json`, plus the limit events.
         [...(req.role.done ? ["sh", "-c", WITH_TASK, "sh"] : []), "claude", "-p", ...(req.role.done
           // Claude Code goes on until the condition holds, judged after every answer. The condition is short, so the task goes beside it.
-          ? [`/goal ${req.role.done}`, "--append-system-prompt-file", TASK_FILE]
+          ? [`/goal ${req.task.length > SHOWN_TASK_CHARS ? "" : SHOW_TASK}${req.role.done}`, "--append-system-prompt-file", TASK_FILE]
           : [req.task]), ...(req.knowledge ? ["--add-dir", KNOWLEDGE_DIR] : []), "--output-format", "stream-json", "--verbose", "--model", req.model,
          "--permission-mode", "acceptEdits", "--allowedTools", tools.join(","),
          // --tools removes every other built-in tool from the session: acceptEdits alone would still let a read-only role edit.
