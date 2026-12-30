@@ -23,11 +23,12 @@ export const DIFF_FILE = ".forge-review.diff";
  * executor's conversation or from earlier attempts. The diff can be larger than
  * a task may be, so the task only names the file it is in.
  */
-export function verifierTask(role: RoleSpec, ticket: Ticket, documents?: string): string {
+export function verifierTask(role: RoleSpec, ticket: Ticket, documents?: string, rules?: string): string {
   const parts = [role.goal, ...role.instructions.map((i) => `- ${i}`), "", `Ticket ${ticket.id}: ${ticket.title}`];
   if (ticket.description) parts.push("", ticket.description);
   if (ticket.acceptance) parts.push("", "Acceptance criteria:", ticket.acceptance);
   if (documents) parts.push("", documents, "A diff that contradicts these documents does not meet the criteria.");
+  if (rules) parts.push("", rules);
   parts.push(
     "",
     `The diff of the ticket branch against the epic branch is in the file ${DIFF_FILE} in the current directory. ` +

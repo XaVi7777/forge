@@ -1,7 +1,7 @@
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentCaller, type CallerDeps } from "./call.ts";
-import type { Profile, RepoProfile, RoleSpec } from "./config.ts";
+import { stackRules, type Profile, type RepoProfile, type RoleSpec } from "./config.ts";
 import { ticketGate } from "./gate.ts";
 import type { Knowledge } from "./knowledge.ts";
 import type { RunSummary } from "./orchestrator.ts";
@@ -78,10 +78,11 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     const epic = await tracker.get(epicId);
     const tickets = await tracker.all(epicId);
     const documents = knowledge?.note(role.id, []);
+    const rules = stackRules(role.id, [repo]);
     const task = [
       role.goal, ...role.instructions.map((i) => `- ${i}`), "",
       `The changes of the epic in the repository ${repo.id} are in the file ${DIFF_FILE} in the current directory. The directory holds the code with these changes.`,
-      ...extra, ...(documents ? ["", documents] : []),
+      ...extra, ...(documents ? ["", documents] : []), ...(rules ? ["", rules] : []),
       "", `Epic: ${epic.title}`, "", epic.description,
       ...tickets.flatMap((t) => ["", `## Ticket: ${t.title}`, t.description, "", "Acceptance criteria:", t.acceptance]),
     ].join("\n");
