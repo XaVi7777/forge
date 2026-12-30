@@ -10,12 +10,17 @@ import type { RepoProfile } from "./config.ts";
  * lock: git commands on one clone never overlap.
  */
 export interface Workspace {
-  /** Returns the ticket's working folder, on `ticket/<id>`, up to date with the epic branch. */
+  /**
+   * Returns the ticket's working folder, on `ticket/<id>`, up to date with the epic branch. Where an earlier
+   * attempt conflicts with what was merged since, the files hold both versions between conflict markers.
+   */
   prepare(repo: RepoProfile, ticketId: string): Promise<string>;
   /** Commits everything the agent left in the working folder. */
   commit(repo: RepoProfile, ticketId: string, message: string): Promise<void>;
   /** True if the ticket branch changes anything since it left the epic branch. */
   hasChanges(repo: RepoProfile, ticketId: string): Promise<boolean>;
+  /** The files of the ticket branch that still have conflict markers. */
+  unresolved(repo: RepoProfile, ticketId: string): Promise<string[]>;
   /** The files under `folder` that the ticket branch changes. */
   changesIn(repo: RepoProfile, ticketId: string, folder: string): Promise<string[]>;
   /**
@@ -99,9 +104,13 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
         await git(dir, "worktree", "prune");
         await git(dir, "worktree", "add", "-q", "-B", branch(id), wt, epicBranch);
       } else if ((await tryGit(wt, "merge", "-q", "--no-edit", epicBranch)).code !== 0) {
-        // The earlier attempt conflicts with what was merged since: start over from the epic branch.
-        await tryGit(wt, "merge", "--abort");
-        await git(wt, "reset", "-q", "--hard", epicBranch);
+        if ((await tryGit(wt, "rev-parse", "--verify", "-q", "MERGE_HEAD")).code === 0) {
+          // The agent resolves the conflict in the files; it does not use git.
+          await git(wt, "add", "-A");
+          await git(wt, "commit", "-q", "--no-verify", "-m", "merge with conflicts");
+        } else {
+          await git(wt, "reset", "-q", "--hard", epicBranch);
+        }
       }
       return wt;
     }),
@@ -114,6 +123,10 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
     }),
     hasChanges: (repo, id) => locked(repo, async () =>
       (await tryGit(await clone(repo), "diff", "--quiet", `${epicBranch}...${branch(id)}`)).code !== 0),
+    unresolved: (repo, id) => locked(repo, async () => {
+      const { stdout } = await tryGit(await clone(repo), "diff", "--check", `${epicBranch}...${branch(id)}`);
+      return [...new Set(stdout.split("\n").flatMap((l) => /^(.+):\d+: leftover conflict marker/.exec(l)?.[1] ?? []))];
+    }),
     changesIn: (repo, id, folder) => locked(repo, async () =>
       (await git(await clone(repo), "diff", "--name-only", `${epicBranch}...${branch(id)}`, "--", folder)).split("\n").filter(Boolean)),
     review: (repo, id) => locked(repo, async () => {

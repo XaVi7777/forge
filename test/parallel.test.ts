@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "node:test";
@@ -66,16 +66,21 @@ test("ten independent tickets are worked on at the same time, up to the parallel
 test("two tickets that change the same file: the second is returned with MERGE_CONFLICT and succeeds on the next attempt", async () => {
   const fx = await fixture(tickets(["a", "b"]));
   let started = 0;
+  let conflict = "";
   const agent = fakeAdapter(async (req) => {
     // Both first attempts start from the same epic branch.
     if (++started <= 2) await until(() => started >= 2, "both executors run together");
+    if (started === 3) conflict = await readFile(join(req.workdir, "answer.txt"), "utf8");
+    if (started === 3) return; // leaves the markers
     await answer(req, `ok from ${keyOf(req)}\n`);
   });
   const orch = await fx.orchestrator(agent, { parallel: 2 });
 
   assert.deepEqual(await orch.run(), { closed: 2, blocked: 0, stopped: "idle" });
 
-  assert.equal(agent.requests.length, 3);
+  assert.equal(agent.requests.length, 4);
+  assert.match(conflict, /<<<<<<<[\s\S]*ok from [ab][\s\S]*=======[\s\S]*ok from [ab][\s\S]*>>>>>>>/, "the earlier work is not lost");
+  assert.match(agent.requests[3]!.task, /- answer\.txt/);
   const loser = keyOf(agent.requests[2]!);
   const winner = loser === "a" ? "b" : "a";
   assert.match(agent.requests[2]!.task, /MERGE_CONFLICT/);
@@ -86,7 +91,7 @@ test("two tickets that change the same file: the second is returned with MERGE_C
     [5, "pass", null], [6, "pass", null], [7, "fail", "MERGE_CONFLICT"],
     [5, "pass", null], [6, "pass", null], [7, "pass", null],
   ]);
-  assert.equal((await fx.tracker.get(fx.ids[loser]!)).metadata.attempts, 1);
+  assert.equal((await fx.tracker.get(fx.ids[loser]!)).metadata.attempts, 2, "markers left in a file are no result");
   assert.match(agent.diffs[2]!, new RegExp(`-ok from ${winner}\\n\\+ok from ${loser}`), "the second attempt builds on the merged ticket");
   assert.equal((await fx.git("show", `${fx.epicBranch}:answer.txt`)).trim(), `ok from ${loser}`);
   assert.deepEqual((await fx.git("log", "--format=%s", fx.epicBranch)).trim().split("\n"), [

@@ -415,7 +415,7 @@ When something fails, the ticket is **returned**: the reason code and the eviden
 | `CRITERIA_NOT_MET` | A reviewer rejected the work or found something to fix, or the agent failed or changed nothing |
 | `TEST_WEAKENED` | The verifier found deleted, skipped or weakened tests |
 | `SECRET_FOUND` | The verifier found a secret in the diff |
-| `MERGE_CONFLICT` | The ticket could not be rebased onto the epic branch |
+| `MERGE_CONFLICT` | The ticket and another one changed the same lines. The next attempt keeps the work and resolves only those places |
 | `BUDGET_EXCEEDED` | The attempt ran out of its time budget |
 | `AGENT_CRASH` | The agent gave no result |
 | `LIMIT_HIT` | The account hit its limit; not a failure of the ticket |
