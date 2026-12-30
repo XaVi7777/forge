@@ -311,7 +311,7 @@ Every question is published at once (section 9). Blocked tickets wait, the rest 
 
 - **Start.** Forge chooses the next feature itself (9.4).
 - **Statuses.** Forge moves the feature to "in progress", then to "done" when it is merged into `dev`, or to "awaiting acceptance" when a human has to merge. The names are configured in `product.yaml`. Pausing and blocking are shown by a label, not a status.
-- **Plan.** A comment with the tickets, what is left out and the assumptions. It waits for a reply only if there are blocking questions.
+- **Plan.** A comment with the tickets, what is left out and the assumptions. It waits for a reply only if there are blocking questions. The planner settles technical questions itself; it asks a blocking one only if a wrong guess could not be corrected later or would cost money, break the law, or expose data or access.
 - **Daily summary.** One comment per day in the feature: progress (closed and total), spend and budget share, efficiency metrics against the previous day, blocked tickets, open questions, new pitfalls.
 - **Questions.** A comment in the feature for each question, tagging the responsible person from `owners.yaml`. A reply in its thread unblocks the tickets; the orchestrator reads replies by webhook or polling.
 - **Commands.** `/forge pause`, `/forge resume`, `/forge report` in a feature comment. Commands are accepted only from people listed in `owners.yaml`.
