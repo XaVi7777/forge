@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -112,6 +112,16 @@ test("no process of the container shows the task in its command line, so an agen
   const task = "start next, it's $HOME `id`";
   const result = await adapter.run({ ...(await request(await tempDir(), task)), role: { ...ROLE, done: "it is done" } });
   assert.equal(result.summary, `task=${task} seen=0 bytes=${task.length}`);
+});
+
+test("a command that ends processes by a search does not end the agent", async () => {
+  const sandbox = await dockerSandbox(LIMITS);
+  // What the agent image puts in place of pkill; the image itself is too large for a test.
+  const workdir = await tempDir();
+  await copyFile(join(import.meta.dirname, "..", "docker", "agent", "pkill"), join(workdir, "pkill"));
+  const probe = await sandbox.run(workdir, ["sh", "-c", "pkill() { sh ./pkill \"$@\"; }; pkill -P 0; sleep 1; echo alive"]);
+  assert.match(probe.stdout, /alive/);
+  assert.match(probe.stderr, /kill <pid>/, "it is told what to do instead");
 });
 
 test("a task may be longer than an argument of a process, such as that of a reviewer of a large epic", async () => {

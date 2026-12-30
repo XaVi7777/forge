@@ -6,14 +6,15 @@ const { pathToFileURL } = require("node:url");
 const { parseArgs } = require("node:util");
 const { chromium } = require("playwright");
 
-const USAGE = `screenshot <address or html file> <image.png> [--width 1440] [--height 900] [--element <css selector>] [--full] [--dark]
+const USAGE = `screenshot <address or html file> <image.png> [--width 1440] [--height 900] [--element <css selector>] [--full] [--dark] [--html <attribute>=<value>]
 --element: only this part of the page. --full: the whole page, not only what fits the window. --dark: the system asks for the dark theme.
+--html: sets an attribute of <html>, for example --html data-theme=dark.
 For clicks, typing or made-up answers of an API write a script: require("playwright") works everywhere.`;
 
 (async () => {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { width: { type: "string", default: "1440" }, height: { type: "string", default: "900" }, element: { type: "string" }, full: { type: "boolean" }, dark: { type: "boolean" } },
+    options: { width: { type: "string", default: "1440" }, height: { type: "string", default: "900" }, element: { type: "string" }, full: { type: "boolean" }, dark: { type: "boolean" }, html: { type: "string" } },
   });
   const [page_, image] = positionals;
   if (!page_ || !image) throw new Error(USAGE);
@@ -27,6 +28,7 @@ For clicks, typing or made-up answers of an API write a script: require("playwri
     page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
     const answer = await page.goto(url, { waitUntil: "load", timeout: 60_000 });
     if (answer && answer.status() >= 400) console.log(`the page answered ${answer.status()}`);
+    if (values.html) await page.evaluate(([name, value]) => document.documentElement.setAttribute(name, value ?? ""), values.html.split(/=(.*)/s));
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(300); // what the page draws after loading
     if (values.element) await page.locator(values.element).first().screenshot({ path: image });

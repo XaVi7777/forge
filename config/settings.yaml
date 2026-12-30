@@ -45,7 +45,7 @@ models:
 # The container agents and gate commands run in (design 12.1).
 # The image is built from docker/agent by `npm run agent-image`; keep the tag in step with package.json.
 sandbox:
-  image: forge-agent:4
+  image: forge-agent:5
   memory: 4g           # proposed
   cpus: 2              # proposed
   # The only hosts a container can reach, by exact name: https on 443, http on 80.
