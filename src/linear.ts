@@ -22,6 +22,8 @@ export interface Feature {
   /** Markdown. */
   description: string;
   url: string;
+  /** What was written under it, the oldest first; Forge's own comments too. */
+  comments?: string[];
 }
 
 /** An unfinished issue that blocks another; `comments`: the latest ones, the oldest first. */
@@ -124,7 +126,7 @@ const DISCUSSIONS = `query ($issues: [ID!]!) {
 }`;
 const FINISHED = ["completed", "canceled", "duplicate"];
 
-const FEATURE = `query ($id: String!) { issue(id: $id) { identifier title description url } }`;
+const FEATURE = `query ($id: String!) { issue(id: $id) { identifier title description url comments(first: 100) { nodes { body createdAt } } } }`;
 
 /** Linear over its GraphQL API with a personal API key. Errors never contain the key (NFR-6). */
 export function linearClient(apiKey: string, url = "https://api.linear.app/graphql"): LinearClient {
@@ -160,8 +162,9 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
 
   return {
     async feature(id) {
-      const { identifier, title, description, url } = (await request(FEATURE, { id })).issue;
-      return { id: identifier, title, description: description ?? "", url };
+      const { identifier, title, description, url, comments } = (await request(FEATURE, { id })).issue;
+      const said = comments.nodes.sort((a: any, b: any) => a.createdAt.localeCompare(b.createdAt)).map((c: any) => c.body);
+      return { id: identifier, title, description: description ?? "", url, comments: said };
     },
     async candidates(team) {
       const found: Candidate[] = [];
