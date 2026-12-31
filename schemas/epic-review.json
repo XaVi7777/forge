@@ -4,6 +4,7 @@
   "required": ["summary", "findings"],
   "properties": {
     "summary": { "type": "string", "description": "What was checked and the outcome, two or three sentences" },
+    "mockup_faults": { "type": "array", "items": { "type": "string" }, "description": "Mistakes of the mockups themselves, for the people who keep them. Not to be repaired in the code" },
     "findings": {
       "type": "array",
       "items": {

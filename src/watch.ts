@@ -122,6 +122,15 @@ export function createWatcher(deps: WatchDeps) {
     return id;
   }
 
+  /** Tells people about mistakes of the mockups, once. Nobody waits for the correction. */
+  function tellFaults(issue: string, faults: string[] = []): void {
+    if (faults.length === 0) return;
+    state!.outbox.push({ issue, comment: sharedId(`mockups ${issue} ${faults.join("\n")}`), tags: tagsOf(["design"]), body: clean([
+      "**Mistakes in the mockups.** Forge does not change mockups and does not wait: it follows the documents and the rules where a mockup is wrong.",
+      bullets(faults), "Correct them where the mockups are kept, then replace the files in the repository.",
+    ].join("\n\n")) });
+  }
+
   /** The next stage of a feature, with what people see of it in Linear. Saved before anything is sent. */
   async function enter(id: string, next: Progress, body: string, move?: string, areas: unknown[] = [null]): Promise<void> {
     const comment = randomUUID();
@@ -169,6 +178,7 @@ export function createWatcher(deps: WatchDeps) {
         ].join("\n\n"), undefined, team.map((q) => q.area ?? null));
       }
       epic = await planner.approve(id);
+      tellFaults(id, draft.plan.mockup_faults);
       return enter(id, { stage: "running", title, epic }, ["Forge starts this feature.", summary, ...rest].join("\n\n"), status.running);
     }
     await enter(id, { stage: "running", title, epic }, "Forge starts this feature.", status.running);
@@ -187,6 +197,7 @@ export function createWatcher(deps: WatchDeps) {
     }
     const left = await tracker.list(epic);
     if (summary.accepted) {
+      tellFaults(id, summary.mockup_faults);
       const { lines, merged } = await deps.deliver(epic, { id, title: feature.title }, summary.remarks);
       // Not after a follow-up: reviewers always find something more, and it would never end.
       const follow = summary.remarks.length > 0 && !/^Finish [A-Z][A-Z0-9]*-\d+: /.test(feature.title);

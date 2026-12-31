@@ -132,6 +132,22 @@ test("what is left after the last check of an epic becomes the next feature, onc
   assert.match(last.linear.comments.at(-1)!.body, /Noticed, not fixed[\s\S]*Nicer name/);
 });
 
+test("mistakes in the mockups are told to people in a comment of their own, and the work goes on", async () => {
+  const w = await watching([issue("MOD-3")], ["MOD-3", { ...plan(["a"]), mockup_faults: ["W01: the text cannot be read. No PIN"] }]);
+  w.ends.push({ closed: 1, blocked: 0, stopped: "idle", accepted: true, remarks: [], mockup_faults: ["W02: two buttons overlap"] });
+  await w.open().step();
+  const about = () => w.linear.comments.filter((c) => /mockups/i.test(c.body)).map((c) => c.body);
+  assert.equal(about().length, 1);
+  assert.match(about()[0]!, /^@ivan [\s\S]*- W01: the text cannot be read\. \[removed\]/, "somebody has to correct them");
+  assert.match(w.linear.comments.at(-1)!.body, /^Forge starts this feature/, "it does not wait");
+  assert.match((await w.tracker.get((await w.tracker.epicOf("MOD-3"))!)).description, /mockups[\s\S]*W01: the text cannot be read/, "the check of the epic knows them");
+  await w.open().step();
+  assert.equal(about().length, 2);
+  assert.match(about()[1]!, /- W02: two buttons overlap/);
+  assert.equal(w.linear.moves.at(-1), "MOD-3 Done");
+  assert.deepEqual(w.linear.followUps, [], "nothing to do in the code");
+});
+
 test("a blocking question waits for its answer without holding other features", async () => {
   const w = await watching([issue("MOD-3"), issue("MOD-4")], ["MOD-3", plan(["a"], ["Which library?"]), "MOD-4", plan(["b"]), plan(["c"])]);
   const watcher = w.open();
