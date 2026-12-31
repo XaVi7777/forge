@@ -5,9 +5,10 @@ const { resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { parseArgs } = require("node:util");
 const { chromium } = require("playwright");
+const { fullSize } = require("./compare"); // its name in the image
 
 const USAGE = `screenshot <address or html file> <image.png> [--width 1440] [--height 900] [--element <css selector>] [--full] [--dark] [--html <attribute>=<value>]
---element: only this part of the page. --full: the whole page, not only what fits the window. --dark: the system asks for the dark theme.
+--element: only this part of the page; in a mockup that draws its screens shrunk to fit, unshrunk and as wide as the window. --full: the whole page, not only what fits the window. --dark: the system asks for the dark theme.
 --html: sets an attribute of <html>, for example --html data-theme=dark.
 For clicks, typing or made-up answers of an API write a script: require("playwright") works everywhere.`;
 
@@ -29,6 +30,7 @@ For clicks, typing or made-up answers of an API write a script: require("playwri
     const answer = await page.goto(url, { waitUntil: "load", timeout: 60_000 });
     if (answer && answer.status() >= 400) console.log(`the page answered ${answer.status()}`);
     if (values.html) await page.evaluate(([name, value]) => document.documentElement.setAttribute(name, value ?? ""), values.html.split(/=(.*)/s));
+    if (values.element && url.startsWith("file:")) await page.locator(values.element).first().evaluate(fullSize, Number(values.width));
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(300); // what the page draws after loading
     if (values.element) await page.locator(values.element).first().screenshot({ path: image });
