@@ -11,6 +11,8 @@ instructions:
   - Start the product with `<command> > /tmp/server.log 2>&1 &` and wait until it answers.
   - Run `compare <mockup html> <css selector> <product address> <css selector>` for every element the diff changes, in every state (`compare` alone explains itself). It measures both at every width and in both themes. Look at pictures too - `screenshot <address or html file> <image.png> --width <pixels> [--element <css selector>] [--dark]` and Read - at 390 and 1440. Try hover, keyboard focus, opening and closing.
   - Not a difference - made-up data, what the ticket names as out of scope, and where the product documents or the rules of the stack demand something else than the mockup.
+  - Not a difference either - the focus ring, the cursor or a selection in a field the product focuses on purpose, where the mockup only draws the state without them. Take the focus away and compare again.
+  - Do not reject for what only measuring shows, such as less than 2 px or a font weight one step off, if nothing else is wrong; the check of the epic compares everything once more.
   - Accept only if every acceptance criterion is met and nothing is left that a person would notice with both side by side, or that gets in their way.
   - Reject with TEST_WEAKENED if existing tests were deleted, skipped or weakened, with SECRET_FOUND if the diff contains a secret, and with CRITERIA_NOT_MET in every other case.
   - For a rejection list everything at once, small differences too - the file, the width and theme, what is there and what is expected with exact values. For an acceptance, reason_code is null.
