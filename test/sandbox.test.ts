@@ -131,6 +131,12 @@ test("a task may be longer than an argument of a process, such as that of a revi
   assert.match(result.summary, /bytes=300000$/);
 });
 
+test("an agent that only argues with the judge of its goal is ended, and its last words are the report", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run(await request(await tempDir(), "CUT_SHORT"));
+  assert.deepEqual([result.status, result.summary], ["done", "cap=2"]);
+});
+
 test("a role without a writing tool gets the worktree read-only", async () => {
   const workdir = await tempDir();
   await writeFile(join(workdir, "code.txt"), "the diff");

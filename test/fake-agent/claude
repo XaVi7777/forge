@@ -6,6 +6,9 @@ limit_event() { # status, reset of the five-hour window, reset of the seven-day 
 }
 case "$*" in
   *HANG*) sleep 600 ;;
+  *CUT_SHORT*) # What Claude Code leaves when it ends an argument with the judge of its goal.
+    printf '{"type":"assistant","message":{"content":[{"type":"text","text":"cap=%s"}]}}\n' "${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-none}"
+    echo '{"type":"result","is_error":false,"result":""}'; exit 0 ;;
   *BADTOKEN*) echo '{"type":"result","is_error":true,"api_error_status":401,"result":"Failed to authenticate"}'; exit 1 ;;
   *LIMIT_WITH_RESET*)
     limit_event rejected 4102444800 4102790400

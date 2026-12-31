@@ -34,8 +34,10 @@ function resetsAt(events: any[]): string | undefined {
  * Claude Code does not exit before its own background commands end, so an agent that left the server of the product
  * running would wait for its time limit with the result ready. Without them a server started with `&` ends with the
  * container. A long command is then not moved to the background either and needs the time to finish.
+ * The model that judges the goal does not keep to the limit of rounds in it: agents were sent back over twenty
+ * times. The last variable ends an agent that is sent back a third time in a row without having used a tool.
  */
-const SHELL_ENV = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_DEFAULT_TIMEOUT_MS: "600000" };
+const SHELL_ENV = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_DEFAULT_TIMEOUT_MS: "600000", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "2" };
 
 const TASK_FILE = "/tmp/task.md";
 /** The model that judges the condition sees only the conversation, not the system prompt: without this it does not know the criteria. */
@@ -106,7 +108,9 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
         durationS,
       };
       const model = Object.keys(out.modelUsage ?? {})[0] ?? req.model;
-      const summary = String(out.result ?? "");
+      // An agent ended by the cap on its goal has an empty result: its last words are in the stream.
+      const said = events.findLast((e) => e?.type === "assistant" && e.message?.content?.some?.((c: any) => c.type === "text"));
+      const summary = String(out.result || said?.message.content.findLast((c: any) => c.type === "text").text || "");
       if (out.is_error) {
         // A refused token: only a human can fix the account.
         if ([401, 403].includes(out.api_error_status)) {
