@@ -146,7 +146,8 @@ export function createOrchestrator(deps: OrchestratorDeps) {
       const evidence = ticket.metadata.last_evidence;
       if (typeof evidence === "string") {
         const text = await readFile(evidence, "utf8").catch(() => "");
-        if (text) parts.push("End of the evidence:", text.slice(-4000));
+        // Of a log the end says what failed. The findings of a verifier are needed whole: the first is the most serious.
+        if (text) parts.push(...(evidence.endsWith(".json") ? ["The findings:", text] : ["End of the evidence:", text.slice(-4000)]));
       }
     }
     if (conflicts.length > 0) {
