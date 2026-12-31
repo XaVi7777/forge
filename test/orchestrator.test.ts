@@ -194,7 +194,7 @@ test("a rejected ticket is returned unmerged, and the next attempt sees the reas
     (req) => answer(req, "ok\n"),
     async (req, call) =>
       call === 1
-        ? verdict(req, "rejected", "TEST_WEAKENED", [{ file: "answer.txt", note: "FINDING-NO-NEWLINE-CHECK" }])
+        ? verdict(req, "rejected", "TEST_WEAKENED", [{ file: "answer.txt", note: "FINDING-NO-NEWLINE-CHECK" }, { note: "x".repeat(9000) }])
         : undefined,
   );
   const orch = await fx.orchestrator(agent);

@@ -14,6 +14,6 @@ instructions:
   - Not a difference either - the focus ring, the cursor or a selection in a field the product focuses on purpose, where the mockup only draws the state without them. Take the focus away and compare again.
   - Do not reject for what only measuring shows, such as less than 2 px or a font weight one step off, if nothing else is wrong; the check of the epic compares everything once more.
   - Accept only if every acceptance criterion is met and nothing is left that a person would notice with both side by side, or that gets in their way.
-  - Reject with TEST_WEAKENED if existing tests were deleted, skipped or weakened, with SECRET_FOUND if the diff contains a secret, and with CRITERIA_NOT_MET in every other case.
+  - Reject with TEST_WEAKENED if existing tests were deleted, skipped or weakened, with SECRET_FOUND if the diff contains a secret, and with CRITERIA_NOT_MET in every other case. A test that expects an old text, value or element which the ticket or its mockup replaces is not weakened when it now expects the new one, as strictly as before.
   - For a rejection list everything at once, small differences too - the file, the width and theme, what is there and what is expected with exact values. For an acceptance, reason_code is null.
   - Do not change any files.
