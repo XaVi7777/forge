@@ -11,7 +11,8 @@ const { parseArgs } = require("node:util");
 const USAGE = `compare <mockup html> <css selector> <product address> <css selector> [--widths 390,768,1024,1440] [--html <attribute>=<value>|<value>...] [--mockup-js <code>] [--product-js <code>]
 Compares at every width, in the light and the dark theme. The themes are what the system asks for, or with --html the values
 of an attribute of <html> on both pages, for example --html "data-theme=light|dark".
---mockup-js, --product-js: code run in the page first, to open a menu or a state. It may use await.`;
+--mockup-js, --product-js: code run in the page first, to open a menu or a state. It may use await.
+The first lines name the texts and icons that are missing or too many, then come the measures.`;
 const STYLES = ["font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-transform", "text-decoration-line", "color"];
 const BOX = ["background-color", "border-top-width", "border-top-style", "border-top-color", "border-top-left-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "box-shadow", "opacity"];
 const LIMIT = 60;
@@ -86,6 +87,20 @@ function differences(mockup, product) {
   return [...new Set(out)];
 }
 
+/** The lines to print. What is missing comes first and in one line: agents cut the output and filter out what repeats. */
+function report(found, all) {
+  const where = (at) => (at.length === all ? "" : ` [${at.join(", ")}]`);
+  const named = (end) => [...found].filter(([line]) => line.endsWith(end)).map(([line, at]) => line.slice(0, -end.length) + where(at));
+  const [missing, extra] = [named(" is only in the mockup"), named(" is only in the product")];
+  const rest = [...found].filter(([line]) => !/» is only in the (mockup|product)$/.test(line));
+  return [
+    ...(missing.length > 0 ? [`MISSING, the mockup shows it and the product does not: ${missing.join(", ")}`] : []),
+    ...(extra.length > 0 ? [`EXTRA, the product shows it and the mockup does not: ${extra.join(", ")}`] : []),
+    ...rest.slice(0, LIMIT).map(([line, at]) => `${line}  [${at.length === all ? "everywhere" : at.join(", ")}]`),
+    ...(rest.length > LIMIT ? [`... and ${rest.length - LIMIT} more`] : []),
+  ];
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -135,8 +150,7 @@ async function main() {
   if (shown === 0 && found.size === 0) throw new Error("Neither page shows the element at any width");
   if (found.size === 0) return console.log(`No difference at ${values.widths}, ${themes.join(" and ")}`);
   const all = values.widths.split(",").length * themes.length;
-  for (const [line, at] of [...found].slice(0, LIMIT)) console.log(`${line}  [${at.length === all ? "everywhere" : at.join(", ")}]`);
-  if (found.size > LIMIT) console.log(`... and ${found.size - LIMIT} more`);
+  console.log(report(found, all).join("\n"));
   process.exitCode = 1;
 }
 
@@ -146,4 +160,4 @@ if (require.main === module) {
     process.exit(2);
   });
 }
-module.exports = { differences };
+module.exports = { differences, report };
