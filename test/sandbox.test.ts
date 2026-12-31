@@ -107,6 +107,21 @@ test("the measuring of a mockup against the product names every difference, and 
   assert.deepEqual(differences(track("5px"), element()), ["0 boxes and pictures without a text, mockup 1"]);
 });
 
+test("what the product does not show comes first, in one line, so that a cut or filtered output still has it", () => {
+  const { report } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
+  const found = new Map([
+    ["the element width: 10 px, mockup 12 px", ["390 light", "390 dark"]], ["«Extra» is only in the product", ["390 light", "390 dark"]],
+    ["«My orders» is only in the mockup", ["390 light", "390 dark"]], ["«shield» is only in the mockup", ["390 light"]],
+  ]);
+  assert.deepEqual(report(found, 2), [
+    "MISSING, the mockup shows it and the product does not: «My orders», «shield» [390 light]",
+    "EXTRA, the product shows it and the mockup does not: «Extra»",
+    "the element width: 10 px, mockup 12 px  [everywhere]",
+  ]);
+  const many = new Map(Array.from({ length: 70 }, (_, i) => [`line ${i}`, ["390 light"]]));
+  assert.equal(report(many, 2).at(-1), "... and 10 more");
+});
+
 test("no process of the container shows the task in its command line, so an agent that kills processes by name does not hit itself", async () => {
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
   const task = "start next, it's $HOME `id`";
