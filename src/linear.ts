@@ -144,7 +144,9 @@ export function linearClient(apiKey: string, url = "https://api.linear.app/graph
       body = await res.json().catch(() => undefined);
     } catch (e) {
       const { message, cause } = e as Error;
-      throw new Error(`Linear is unreachable: ${cause instanceof Error ? cause.message : message}`);
+      // Several addresses that all failed leave an empty message and a code.
+      const why = cause instanceof Error ? cause.message || (cause as NodeJS.ErrnoException).code : undefined;
+      throw new Error(`Linear is unreachable: ${why || message}`);
     }
     if (status === 401) throw new Error("Linear refused the key: check LINEAR_API_KEY");
     if (status !== 200 || body?.errors || !body?.data) {

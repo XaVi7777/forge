@@ -175,6 +175,9 @@ test("Linear is asked page by page with the key, and errors do not show it", asy
     server.closeAllConnections();
   }
   await assert.rejects(client.documents({ document: "d" }), (e: Error) => /unreachable/.test(e.message) && !/secret/.test(e.message));
+  // A name with two addresses, none of which answers.
+  const nobody = linearClient("k", url.replace("127.0.0.1", "localhost"));
+  await assert.rejects(nobody.documents({ document: "d" }), /unreachable: .*ECONNREFUSED/);
 });
 
 test("documents can come from another repository, at the version the profile names", async () => {
