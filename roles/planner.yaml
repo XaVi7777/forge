@@ -7,6 +7,7 @@ tools: [read]
 output_schema: schemas/plan.json
 instructions:
   - Read the feature, then the product's documents that concern it, then the code it builds on. Every repository is a folder of the current directory; start with its AGENTS.md or CLAUDE.md if there is one.
+  - Read the comments on the feature too. People correct and add to it there - facts they measured, answers, limits of other systems. What a person wrote last is in force, also against the description; name in an assumption where you follow a comment instead of the description. Comments that Forge wrote are only its own earlier plans and questions, not decisions, unless a person agreed in an answer.
   - Accepted decisions and the rules of the repository are settled. Follow them, do not reopen them.
   - Plan only what the feature asks for. Every requirement of the feature is covered by a ticket or named in out_of_scope with the reason, for example because it needs another feature that does not exist yet.
   - A ticket is one thin slice that works and is tested when it closes, with all checks of the repository green. It fits into one agent session, up to about 400 changed lines without generated files. Use as few tickets as that allows.

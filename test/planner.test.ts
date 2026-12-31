@@ -11,7 +11,7 @@ import { openKnowledge } from "../src/knowledge.ts";
 import { createPlanner, planText, type Plan } from "../src/planner.ts";
 import { answer, fakeAdapter, fixture } from "./helpers.ts";
 
-const FEATURE = { id: "MOD-27", title: "Sign-in", description: "People sign in with a password.", url: "https://linear.app/x/issue/MOD-27" };
+const FEATURE = { id: "MOD-27", title: "Sign-in", description: "People sign in with a password.", url: "https://linear.app/x/issue/MOD-27", comments: ["Reading all orders takes nine minutes."] };
 
 const ticket = (key: string, over: Partial<Plan["tickets"][number]> = {}): Plan["tickets"][number] => ({
   key, title: `Do ${key}`, repo: "app", area: "backend", depends_on: [], documents: [], description: `Why ${key}`, acceptance: [`${key} works`], ...over,
@@ -108,6 +108,12 @@ test("remarks of a human change the plan; a blocking question must be answered b
   assert.match(p.requests[2]!.task, /No PIN\.[\s\S]*Smaller\./, "earlier remarks stay in force");
   const epic = await p.planner.approve("MOD-27");
   assert.deepEqual((await p.tracker.list(epic)).map((t) => t.title), ["Do last"]);
+});
+
+test("the planner reads what people wrote under the feature", async () => {
+  const p = await planning([plan([ticket("a")])]);
+  await p.planner.draft("MOD-27");
+  assert.match(p.requests[0]!.task, /People sign in with a password[\s\S]*Comments[\s\S]*Reading all orders takes nine minutes/);
 });
 
 test("a call that hits the limit of an account goes on with the next one and is not an attempt", async () => {

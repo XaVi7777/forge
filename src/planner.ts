@@ -146,6 +146,7 @@ export function createPlanner(deps: PlannerDeps) {
       ...(deps.areas?.length ? [`Areas of questions: ${deps.areas.join(", ")}`, ""] : []),
       `Feature ${feature.id}: ${feature.title}`, "", feature.description,
     ];
+    if (feature.comments?.length) parts.push("", "Comments on the feature, the oldest first, some of them by Forge itself:", ...feature.comments.flatMap((c, i) => ["", `Comment ${i + 1}:`, c]));
     const documents = knowledge?.note(role.id, []);
     if (documents) parts.push("", documents);
     const rules = stackRules(role.id, profile.repos);
