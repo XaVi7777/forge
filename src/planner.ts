@@ -27,6 +27,8 @@ export interface Plan {
   questions: { text: string; blocking: boolean; /** Who has to answer; without it, the team. */ to?: "team" | "customer"; area?: string | null; title?: string | null }[];
   assumptions: string[];
   out_of_scope: string[];
+  /** Mistakes of the mockups themselves. People correct them; the work does not wait. */
+  mockup_faults?: string[];
 }
 
 /** A plan that waits for a human, as kept in `plans/<feature>.json` of the data folder. */
@@ -64,7 +66,7 @@ const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isTex
 function parsePlan(value: unknown): Plan | null {
   const p = value as Plan | null | undefined;
   if (typeof p !== "object" || p === null || typeof p.summary !== "string") return null;
-  if (!isTexts(p.assumptions) || !isTexts(p.out_of_scope)) return null;
+  if (!isTexts(p.assumptions) || !isTexts(p.out_of_scope) || !isTexts(p.mockup_faults ?? [])) return null;
   if (!Array.isArray(p.questions) || !p.questions.every((q) => isText(q?.text) && typeof q.blocking === "boolean")) return null;
   const isTicket = (t: Plan["tickets"][number]) =>
     [t?.key, t?.title, t?.repo, t?.area, t?.description].every(isText) && [t.depends_on, t.documents, t.acceptance].every(isTexts);
@@ -107,6 +109,7 @@ export function planText({ feature, plan }: Draft): string {
     ...list("Questions", plan.questions.map((q) => (q.blocking ? `**Blocking.** ${q.text}` : q.text))),
     ...list("Out of scope", plan.out_of_scope),
     ...list("Assumptions", plan.assumptions),
+    ...list("Mistakes in the mockups", plan.mockup_faults ?? []),
     "## Tickets", "",
     ...plan.tickets.flatMap((t, i) => [
       `### ${i + 1}. ${t.title}`, "",
@@ -204,7 +207,7 @@ export function createPlanner(deps: PlannerDeps) {
       if (plan.questions.some((q) => q.blocking)) throw new Error(`The plan of ${id} has blocking questions: answer them with --remarks first`);
       const epic = await tracker.createEpic({
         feature: id, title: feature.title, // What the whole epic is checked against when its tickets are closed (gate 8).
-        description: [feature.url, feature.description, plan.summary, ...list("Out of scope", plan.out_of_scope), ...list("Assumptions", plan.assumptions)].join("\n\n"),
+        description: [feature.url, feature.description, plan.summary, ...list("Out of scope", plan.out_of_scope), ...list("Assumptions", plan.assumptions), ...list("Mistakes in the mockups", plan.mockup_faults ?? [])].join("\n\n"),
         tickets: plan.tickets.map((t) => ({
           key: t.key, title: t.title, description: t.description, acceptance: t.acceptance.map((a) => `- ${a}`).join("\n"), dependsOn: t.depends_on,
           labels: [`repo:${t.repo}`, `area:${t.area}`, ...t.documents.map((d) => `doc:${d}`)],

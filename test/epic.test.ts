@@ -159,11 +159,13 @@ test("the product is compared with the mockups after the other reviews, and tick
     async (req, call) => {
       if (req.role.id !== "design-reviewer") return found();
       await writeFile(join(req.workdir, ".forge-pictures", "button.png"), "picture");
-      return call === 3 ? found(finding("Wrong colour", true)) : found();
+      const answer = call === 3 ? found(finding("Wrong colour", true)) : found();
+      return { resultJson: { ...answer.resultJson, mockup_faults: [call === 3 ? "Seen first" : "The label overlaps"] } };
     },
   );
   const summary = await fx.complete(agent);
   assert.equal(summary.accepted, true);
+  assert.deepEqual(summary.mockup_faults, ["The label overlaps"], "of the last check, and no ticket for it");
   assert.equal(summary.closed, 2);
   assert.match(agent.requests[1]!.task, /must not change them[\s\S]*design\/kit\.html/);
   assert.equal(agent.epicReviews[2]!.role.id, "design-reviewer", "alone, when the readers are done");

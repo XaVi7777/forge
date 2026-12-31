@@ -30,6 +30,8 @@ export interface EpicSummary extends RunSummary {
   accepted: boolean;
   /** What the last check allowed noticed and nobody fixed. It does not stop the epic. */
   remarks: string[];
+  /** Mistakes of the mockups themselves the last check noticed. */
+  mockup_faults?: string[];
 }
 
 /** Where the design reviewer leaves its pictures, in the working copy. They are kept as evidence. */
@@ -43,12 +45,19 @@ interface Finding {
   acceptance: string[];
 }
 
-function parseReview(value: unknown): Finding[] | null {
+interface Review {
+  findings: Finding[];
+  faults: string[];
+}
+
+function parseReview(value: unknown): Review | null {
   const findings = (value as { findings?: unknown } | null | undefined)?.findings;
   const ok = (f: any) =>
     typeof f?.title === "string" && f.title.trim() && typeof f.blocking === "boolean" && typeof f.description === "string" &&
     Array.isArray(f.acceptance) && f.acceptance.every((a: unknown) => typeof a === "string");
-  return Array.isArray(findings) && findings.every(ok) ? (findings as Finding[]) : null;
+  const faults = (value as { mockup_faults?: unknown } | null | undefined)?.mockup_faults;
+  return Array.isArray(findings) && findings.every(ok)
+    ? { findings: findings as Finding[], faults: Array.isArray(faults) ? faults.filter((f) => typeof f === "string" && f.trim()) : [] } : null;
 }
 
 /**
@@ -74,7 +83,7 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
   const record = (verdict: "pass" | "fail", reason: string | null, evidence: string | null) =>
     journal.gateResult({ run_id: runId, ticket_id: epicId, gate: 8, verdict, reason_code: reason, evidence_path: evidence, at: new Date().toISOString() });
 
-  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string, extra: string[] = [], name = role.id): Promise<Finding[]> {
+  async function review(role: RoleSpec, repo: RepoProfile, workdir: string, commit: string, extra: string[] = [], name = role.id): Promise<Review> {
     const epic = await tracker.get(epicId);
     const tickets = await tracker.all(epicId);
     const documents = knowledge?.note(role.id, []);
@@ -88,18 +97,19 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     ].join("\n");
     for (let attempt = 1; attempt <= settings.limits.crashes; attempt++) {
       const result = await call(role, epicId, workdir, task, { attempt, knowledge, name });
-      const findings = result.status === "done" ? parseReview(result.resultJson) : null;
-      if (!findings) {
+      const answer = result.status === "done" ? parseReview(result.resultJson) : null;
+      if (!answer) {
         log(`${epicId}: no result of ${name} (${result.status}: ${result.summary.slice(0, 200)})`);
         continue;
       }
       const evidence = join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-${name}.json`);
       await mkdir(join(dataDir, "evidence"), { recursive: true });
       await writeFile(evidence, JSON.stringify(result.resultJson, null, 2));
+      const { findings } = answer;
       const blocking = findings.filter((f) => f.blocking).length;
       record(blocking ? "fail" : "pass", blocking ? "CRITERIA_NOT_MET" : null, evidence);
       log(`${epicId}: ${name} on ${repo.id}: ${blocking} blocking, ${findings.length - blocking} other`);
-      return findings;
+      return answer;
     }
     throw new Error(`${role.id} gave no valid result for ${epicId} in ${settings.limits.crashes} calls`);
   }
@@ -153,7 +163,8 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     try {
       const judge = async (role: RoleSpec, extra?: string[], name = role.id) => {
         const key = `${repo.id}/${name}`;
-        return { key, findings: (await passed(key, commit)) ? undefined : await review(role, repo, workdir, commit, extra, name) };
+        const answer = (await passed(key, commit)) ? undefined : await review(role, repo, workdir, commit, extra, name);
+        return { key, findings: answer?.findings, faults: answer?.faults };
       };
       const results = await Promise.all(reviewers.map((role) => judge(role)));
       if (repo.design && designer) {
@@ -177,6 +188,9 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
         })));
         await cp(join(workdir, PICTURES), join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}-pictures`), { recursive: true });
       }
+      // Of the last check only: the reviewers name the same mistake again in every round.
+      const seen = Object.fromEntries(results.flatMap((r) => (r.faults ? [[r.key, r.faults]] : [])));
+      await tracker.setMetadata(epicId, { mockup_faults: { ...((await metadata()).mockup_faults as object | undefined), ...seen } });
       const found = results.flatMap((r) => r.findings ?? []);
       // Small findings are repaired together with blocking ones. Alone they do not hold the epic.
       const repair = found.some((f) => f.blocking);
@@ -194,8 +208,12 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     const summary = await deps.runTickets();
     total.closed += summary.closed;
     total.blocked += summary.blocked;
-    const end = async (accepted: boolean): Promise<EpicSummary> =>
-      ({ ...summary, ...total, accepted, remarks: [...new Set(Object.values(((await metadata()).remarks ?? {}) as Record<string, string[]>).flat())] });
+    const end = async (accepted: boolean): Promise<EpicSummary> => {
+      const m = await metadata();
+      const all = (lists: unknown) => [...new Set(Object.values((lists ?? {}) as Record<string, string[]>).flat())];
+      const faults = all(m.mockup_faults);
+      return { ...summary, ...total, accepted, remarks: all(m.remarks), ...(faults.length > 0 ? { mockup_faults: faults } : {}) };
+    };
     if (summary.stopped !== "idle" || (await tracker.list(epicId)).length > 0) return end(false);
 
     const rounds = Number((await metadata()).rounds ?? 0) + 1;

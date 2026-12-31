@@ -406,6 +406,8 @@ stateDiagram-v2
 
 If the repository has `design` in the project profile, a third agent then opens the mockups and the running product in a browser, compares pictures of both at every width and theme, and reports the differences in the same way. The pictures are kept in `evidence/`. Tickets cannot change the mockups: such a ticket is returned.
 
+**Mistakes in the mockups.** If a mockup itself is wrong, for example a text cannot be read on its background or a state is missing, `forge watch` says so in a comment of its own in the issue and mentions the person of the area `design` in `owners.yaml`, or the default one. It looks at the mockups twice: while planning and in the check of the finished feature. It does not wait for the correction and builds what the documents and the rules ask for. Correct the mockup where you keep it, then replace the files in the repository; features started after that use the new ones.
+
 **Checking every ticket.** With `tickets.review: true` a ticket also passes the commands and a verifier with a clean context before the merge queue (gates 5 and 6). It is slower and spends more, and finds mistakes earlier. Tickets that change the folders in `design.paths` are always checked like this, in a browser against the mockups.
 
 When something fails, the ticket is **returned**: the reason code and the evidence (the end of the check log or the verifier's findings) are given to the executor on the next attempt. After `limits.attempts` failed attempts (3) it starts again with another approach on the `strong` model, up to `limits.restarts` times (2). Only then is the ticket **blocked** and the rest of the epic goes on. Agent crashes do not use attempts, but `limits.crashes` crashes in a row (3) block the ticket too.
