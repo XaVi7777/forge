@@ -11,11 +11,26 @@ const { parseArgs } = require("node:util");
 const USAGE = `compare <mockup html> <css selector> <product address> <css selector> [--widths 390,768,1024,1440] [--html <attribute>=<value>|<value>...] [--mockup-js <code>] [--product-js <code>]
 Compares at every width, in the light and the dark theme. The themes are what the system asks for, or with --html the values
 of an attribute of <html> on both pages, for example --html "data-theme=light|dark".
+A screen the mockup draws shrunk to fit is measured unshrunk and as wide as the window; no need to switch its zoom or device.
 --mockup-js, --product-js: code run in the page first, to open a menu or a state. It may use await.
 The first lines name the texts and icons that are missing or too many, then come the measures.`;
 const STYLES = ["font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-transform", "text-decoration-line", "color"];
 const BOX = ["background-color", "border-top-width", "border-top-style", "border-top-color", "border-top-left-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "box-shadow", "opacity"];
 const LIMIT = 60;
+
+/**
+ * Runs in the page of a mockup. Such pages often draw a screen of one device shrunk until it fits the window
+ * (CSS `zoom`), so every size in it differs from the product. Draws it unshrunk and as wide as the window.
+ */
+function fullSize(element, width) {
+  let frame;
+  for (let e = element; e; e = e.parentElement) {
+    if (!(Number(getComputedStyle(e).zoom) < 1)) continue;
+    e.style.setProperty("zoom", "1", "important");
+    frame = e;
+  }
+  frame?.style.setProperty("width", `${width}px`, "important");
+}
 
 /** Runs in the page: the element, its texts and the boxes around them. */
 function measure(root, [STYLES, BOX]) {
@@ -121,15 +136,16 @@ async function main() {
   const found = new Map(); // difference -> where
   let shown = 0;
   try {
-    const look = async (url, selector, js, width, theme) => {
+    const look = async (url, selector, js, width, theme, isMockup) => {
       const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce", colorScheme: attribute ? undefined : theme });
       try {
         await page.goto(url, { waitUntil: "load", timeout: 60_000 });
         if (attribute) await page.evaluate(([a, v]) => document.documentElement.setAttribute(a, v), [attribute, theme]);
         if (js) await page.evaluate(`(async () => { ${js} })()`);
+        const element = page.locator(selector).first();
+        if (isMockup && (await element.count()) > 0) await element.evaluate(fullSize, width);
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(400); // what the page draws after loading
-        const element = page.locator(selector).first();
         if ((await element.count()) === 0) throw new Error(`${selector} is not on ${url}`);
         return (await element.isVisible()) ? await element.evaluate(measure, [STYLES, BOX]) : undefined;
       } finally {
@@ -138,7 +154,7 @@ async function main() {
     };
     for (const width of values.widths.split(",").map(Number)) {
       for (const theme of themes) {
-        const [a, b] = await Promise.all([look(address(mockup), mockupSelector, values["mockup-js"], width, theme), look(address(product), productSelector, values["product-js"], width, theme)]);
+        const [a, b] = await Promise.all([look(address(mockup), mockupSelector, values["mockup-js"], width, theme, true), look(address(product), productSelector, values["product-js"], width, theme)]);
         const lines = a && b ? differences(a, b) : a || b ? [`the element is visible only in the ${a ? "mockup" : "product"}`] : [];
         if (a && b) shown++;
         for (const line of lines) found.set(line, [...(found.get(line) ?? []), `${width} ${theme}`]);
@@ -160,4 +176,4 @@ if (require.main === module) {
     process.exit(2);
   });
 }
-module.exports = { differences, report };
+module.exports = { differences, fullSize, report };

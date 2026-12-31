@@ -107,6 +107,24 @@ test("the measuring of a mockup against the product names every difference, and 
   assert.deepEqual(differences(track("5px"), element()), ["0 boxes and pictures without a text, mockup 1"]);
 });
 
+test("a screen that a mockup draws shrunk to fit its page is measured at full size and as wide as the window", (t) => {
+  const { fullSize } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
+  t.after(() => Reflect.deleteProperty(globalThis, "getComputedStyle"));
+  Object.assign(globalThis, { getComputedStyle: (e: { zoom: string }) => e });
+  const node = (zoom: string, parentElement: object | null) => {
+    const set: string[] = [];
+    return { zoom, parentElement, set, style: { setProperty: (...a: string[]) => set.push(a.join(" ")) } };
+  };
+  const page = node("1", null);
+  const frame = node("0.27", page);
+  const button = node("1", frame);
+  fullSize(button, 390);
+  assert.deepEqual([page.set, frame.set, button.set], [[], ["zoom 1 important", "width 390px important"], []]);
+  const plain = node("1", page);
+  fullSize(plain, 390);
+  assert.deepEqual([page.set, plain.set], [[], []], "a mockup at full size stays as it is");
+});
+
 test("what the product does not show comes first, in one line, so that a cut or filtered output still has it", () => {
   const { report } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
   const found = new Map([
