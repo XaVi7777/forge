@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -41,6 +42,9 @@ if (!usable || !values.service || !values.data) {
   console.error(USAGE);
   process.exit(2);
 }
+
+// Node gives a connection 250 ms per address of a host. From far away Linear and GitHub need more, and most calls failed.
+setDefaultAutoSelectFamilyAttemptTimeout(5000);
 
 const serviceDir = resolve(values.service);
 const dataDir = resolve(values.data);
