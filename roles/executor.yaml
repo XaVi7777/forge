@@ -1,6 +1,6 @@
 id: executor
 goal: Implement one ticket so that it passes the ticket gate.
-done: every acceptance criterion of the ticket is met by code and covered by a unit test, what people see was compared with its mockup by `compare` where one exists, and the last answer gives a reason for every difference that is left (a plausible reason is enough, no run has to prove it; after a change only what it touches is compared again), the last answer names the file and the test for each criterion, and the output of the project's build, type check and tests after the last change is shown and green
+done: every acceptance criterion of the ticket is met by code and covered by a unit test, what people see was compared with its mockup by `compare` where one exists, and the last answer gives a reason for every difference that is left (a plausible reason is enough, no run has to prove it; after a change only what it touches is compared again), the last answer names the file and the test for each criterion, and the project's build, type check and tests were run after the last change and were green (their last lines or totals are enough, a result from a cache counts, and nothing is run again only to show its output; the platform runs them all once more)
 rounds: 4   # times the agent is sent back because this is not met (proposed); then the checks that follow find what is missing
 model_tier: standard
 # Neutral tool names; the provider adapter maps them to its own tools.
