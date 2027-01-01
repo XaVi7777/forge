@@ -41,9 +41,10 @@ export interface Workspace {
   /**
    * For the check of the whole epic: the epic branch with the newest base branch merged in, in a
    * working folder of its own, with its commit and its diff against the base. Undefined if the epic
-   * changed nothing in this repository. Throws if the base conflicts with the epic.
+   * changed nothing in this repository. `conflicts`: files where the base and the epic changed the same. The epic
+   * branch then holds both versions between conflict markers, until a ticket has resolved them.
    */
-  epic(repo: RepoProfile): Promise<{ workdir: string; commit: string; diff: string } | undefined>;
+  epic(repo: RepoProfile): Promise<{ workdir: string; commit: string; diff: string; conflicts: string[] } | undefined>;
   /** Removes the working folder and the ticket branch. */
   cleanup(repo: RepoProfile, ticketId: string): Promise<void>;
 }
@@ -167,10 +168,16 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
       await execOk("git", [...OPTIONS, "fetch", "-q", "origin"], { cwd: dir, env: { ...process.env, ...remoteEnv } });
       const base = (await tryGit(dir, "rev-parse", "--verify", "-q", "origin/dev")).code === 0 ? "origin/dev" : "origin/HEAD";
       if ((await git(dir, "rev-list", "--count", `${base}..${epicBranch}`)).trim() === "0") return undefined;
+      const lines = async (...args: string[]) => (await git(dir, ...args)).split("\n").filter(Boolean);
+      const conflicts = new Set<string>();
       if ((await tryGit(dir, "merge", "-q", "--no-edit", base)).code !== 0) {
-        await tryGit(dir, "merge", "--abort");
-        throw new Error(`${repo.id}: ${base} conflicts with ${epicBranch}. Merge it into the branch in ${dir} by hand`);
+        for (const file of await lines("diff", "--name-only", "--diff-filter=U")) conflicts.add(file);
+        if (conflicts.size === 0) throw new Error(`${repo.id}: ${base} cannot be merged into ${epicBranch} in ${dir}`);
+        await git(dir, "add", "-A");
+        await git(dir, "commit", "-q", "--no-verify", "-m", `merge ${base} with conflicts`);
       }
+      // Also those of an earlier merge that nobody has resolved yet.
+      for (const file of await lines("diff", "--name-only", "-G^<<<<<<< |^>>>>>>> ", `${base}...${epicBranch}`)) conflicts.add(file);
       const commit = (await git(dir, "rev-parse", epicBranch)).trim();
       const workdir = workDir(repo, "epic");
       if (!existsSync(workdir)) {
@@ -178,7 +185,7 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
         await git(dir, "worktree", "add", "-q", "--detach", workdir, commit);
       }
       await restore(repo, "epic", commit);
-      return { workdir, commit, diff: await git(dir, "diff", `${base}...${commit}`) };
+      return { workdir, commit, diff: await git(dir, "diff", `${base}...${commit}`), conflicts: [...conflicts] };
     }),
     cleanup: (repo, id) => locked(repo, async () => {
       const dir = await clone(repo);

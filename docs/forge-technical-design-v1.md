@@ -56,7 +56,7 @@ Rules for working with several repositories:
   - The queue takes one ticket at a time, the longest waiting first. The ticket's commits are first made one commit, so only its net change meets the epic branch; that commit is rebased, checked, and the epic branch is fast-forwarded to it. Moving the epic branch is therefore a single step, and one ticket is one commit.
 - If the epic branch turns red after a merge, the orchestrator reverts the last squash commit and returns the ticket to work with a reason code.
 - The first epic of any product is the scaffold. It creates the repositories, CI, compose, an empty database schema and a "walking skeleton" on which one end-to-end test passes.
-- Before gate 8 the epic branch takes in `dev`, so what is checked is what `dev` will be after the merge. A conflict there needs a human.
+- Before gate 8 the epic branch takes in `dev`, so what is checked is what `dev` will be after the merge. A conflict there becomes a ticket of the epic: the epic branch holds both versions between conflict markers, an executor joins them, and only then does the check go on.
 
 ## 3. Roles and specializations
 
