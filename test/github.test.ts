@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execOk } from "../src/exec.ts";
-import { deliver, githubRepo, runsOnPullRequest } from "../src/github.ts";
+import { cleanUp, deliver, githubRepo, runsOnPullRequest } from "../src/github.ts";
 
 test("a GitHub repository is recognised in every form of its URL", () => {
   for (const url of ["https://github.com/o/r.js.git", "https://github.com/o/r.js", "git@github.com:o/r.js.git", "ssh://git@github.com/o/r.js"]) assert.equal(githubRepo(url), "o/r.js");
@@ -63,7 +63,11 @@ async function github(ids: string[], branch = "dev", workflow?: string) {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   process.env.GIT_CONFIG_GLOBAL = fake;
   return {
-    hub, remote,
+    hub, remote, data: join(root, "data"), git,
+    clean: () => cleanUp({
+      dataDir: join(root, "data"), epic: "x", tickets: ["t-1"], token: () => "secret",
+      repos: ids.map((id) => ({ id, url: id === "app" ? "git@github.com:o/r.git" : `/${id}`, commands: {} })),
+    }),
     go: () => deliver({
       dataDir: join(root, "data"), branch: "epic/x", title: "T", body: "B", token: () => "secret",
       repos: ids.map((id) => ({ id, url: id === "app" ? "git@github.com:o/r.git" : `/${id}`, commands: {} })),
@@ -93,6 +97,51 @@ test("a checked epic is merged into dev through a pull request once its workflow
     const commit = (await execOk("git", ["rev-parse", "epic/x"], { cwd: g.remote })).trim();
     assert.deepEqual(g.hub.merges, [{ sha: commit, merge_method: "merge" }], "exactly the commit that was checked");
     assert.deepEqual([...g.hub.auth], ["Bearer secret"]);
+  } finally {
+    g.close();
+  }
+});
+
+test("what a merged epic leaves behind is removed here and on GitHub; what is not in dev yet stays", async () => {
+  const g = await github(["app"]);
+  const clone = join(g.data, "repos", "app");
+  const branches = async (dir: string) => (await execOk("git", ["for-each-ref", "--format=%(refname)"], { cwd: dir })).split("\n").filter((b) => /epic|ticket/.test(b));
+  try {
+    await g.git(clone, "remote", "set-url", "origin", "https://github.com/o/r.git");
+    await g.git(clone, "branch", "epic/other");
+    await g.git(clone, "branch", "ticket/t-1");
+    await g.git(clone, "worktree", "add", "-q", "--detach", join(g.data, "worktrees", "app", "epic"));
+    for (const dir of ["logs", "evidence", "knowledge/x", "knowledge/other"]) await mkdir(join(g.data, dir), { recursive: true });
+    for (const f of ["logs/t-1-5.log", "logs/t-10-5.log", "evidence/x-app-1.json"]) await writeFile(join(g.data, f), "");
+    await mkdir(join(g.data, "evidence", "x-app-1-pictures"));
+    await g.git(clone, "push", "-q", "https://github.com/o/r.git", "epic/x");
+
+    assert.match((await g.clean())!, /app: epic\/x is not in dev/);
+    assert.deepEqual(await branches(g.remote), ["refs/heads/epic/x"]);
+    assert.equal((await readdir(join(g.data, "evidence"))).length, 2);
+
+    await g.git(clone, "push", "-q", "https://github.com/o/r.git", "epic/x:dev");
+    assert.equal(await g.clean(), undefined);
+    assert.deepEqual(await branches(g.remote), []);
+    assert.deepEqual(await branches(clone), ["refs/heads/epic/other"]);
+    assert.deepEqual(await readdir(join(g.data, "worktrees", "app")), []);
+    assert.deepEqual([await readdir(join(g.data, "logs")), await readdir(join(g.data, "evidence")), await readdir(join(g.data, "knowledge"))], [["t-10-5.log"], [], ["other"]]);
+    assert.equal(await g.clean(), undefined, "a second time finds nothing to do");
+  } finally {
+    g.close();
+  }
+});
+
+test("a commit somebody added to the branch on GitHub after the merge is not lost", async () => {
+  const g = await github(["app"]);
+  const clone = join(g.data, "repos", "app");
+  try {
+    await g.git(clone, "remote", "set-url", "origin", "https://github.com/o/r.git");
+    await g.git(clone, "push", "-q", "origin", "epic/x:dev");
+    const added = (await g.git(clone, "commit-tree", "epic/x^{tree}", "-p", "epic/x", "-m", "by a human")).trim();
+    await g.git(clone, "push", "-q", "origin", `${added}:refs/heads/epic/x`);
+    assert.match((await g.clean())!, /on GitHub has commits that are not in dev/);
+    assert.equal((await execOk("git", ["rev-parse", "epic/x"], { cwd: g.remote })).trim(), added);
   } finally {
     g.close();
   }

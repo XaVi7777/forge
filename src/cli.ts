@@ -7,7 +7,7 @@ import { openAccountPool, type AccountPool } from "./accounts.ts";
 import { claudeAdapter } from "./adapters/claude.ts";
 import { loadOwners, loadProfile, loadRole, loadSettings, pollSeconds } from "./config.ts";
 import { openKeys } from "./env.ts";
-import { deliver, gitAuth, githubRepo } from "./github.ts";
+import { cleanUp, deliver, gitAuth, githubRepo } from "./github.ts";
 import { openJournal, type Journal } from "./journal.ts";
 import { openKnowledge, type Knowledge } from "./knowledge.ts";
 import { linearClient } from "./linear.ts";
@@ -153,6 +153,7 @@ async function watch(): Promise<never> {
     role: await loadRole("product-manager"),
     planner: async (id) => createPlanner({ ...common, role: plannerRole, gitEnv, areas, feature: (f) => linear().feature(f), knowledge: await documentsOf(id, "accept") }),
     run: async (epic, decision) => runEpic(epic, { pool, journal, sandbox, knowledge: await documentsOf(epic, decision) }),
+    cleanUp: async (epic) => cleanUp({ dataDir, repos: profile.repos, epic, tickets: (await tracker.all(epic)).map((t) => t.id), token: () => keys.get("GITHUB_TOKEN") }),
     deliver: (epic, feature, remarks) => deliver({
       dataDir, repos: profile.repos, branch: `epic/${epic}`, token: () => keys.get("GITHUB_TOKEN"), title: `${feature.id}: ${feature.title}`,
       body: [

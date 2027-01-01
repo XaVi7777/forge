@@ -75,9 +75,14 @@ async function watching(issues: Candidate[], answers: (string | null | Plan | Ch
       return ends.shift() ?? f.complete(agent, { attempts: 1 }, epic);
     },
     deliver: async (epic) => ({ lines: [`app: branch epic/${epic}`], merged: true }),
+    cleanUp: async (epic) => {
+      it.cleaned.push(epic);
+      if (it.dirty-- > 0) throw new Error("offline");
+      return undefined;
+    },
   });
   const say = (body: string, secondsAgo = 120) => (linear.replies[linear.comments.at(-1)!.id] = [{ id: "r", body, createdAt: new Date(Date.now() - secondsAgo * 1000).toISOString() }]);
-  const it = { ...f, linear, tasks, open, say, runs, ends, agent, broken: 0 };
+  const it = { ...f, linear, tasks, open, say, runs, ends, agent, broken: 0, cleaned: [] as string[], dirty: 0 };
   return it;
 }
 
@@ -97,6 +102,23 @@ test("a feature goes from Linear to a delivered epic by itself, and the next one
   assert.equal(await w.open().step(), false);
   assert.equal(await w.open().step(), false);
   assert.equal(w.tasks.length, 3, "the same candidates are not judged twice");
+});
+
+test("what a delivered epic leaves behind is removed once, and a failure of that holds nothing up", async () => {
+  const w = await watching([issue("MOD-3")], ["MOD-3", plan(["a"]), null]);
+  w.ends.push({ closed: 1, blocked: 0, stopped: "idle", accepted: true, remarks: [] });
+  w.dirty = 1;
+  await w.open().step();
+  const watcher = w.open();
+  await watcher.step();
+  assert.deepEqual(w.cleaned, [], "not before people were told");
+  await watcher.step();
+  await watcher.step();
+  assert.equal(w.cleaned.length, 1, "a failure is not repeated all the time");
+  await w.open().step();
+  await w.open().step();
+  assert.equal(w.cleaned.length, 2, "the next start tries again, and then it is done");
+  assert.equal(w.cleaned[0], w.runs[0]!.epic);
 });
 
 test("a merged feature does not hold the next one while a human reviews it", async () => {

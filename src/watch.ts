@@ -25,6 +25,8 @@ interface Progress {
   asked?: string[];
   /** With `questions`: nobody is asked in the thread, only in the issues. */
   threadless?: boolean;
+  /** With `delivered`: nothing of its epic is left behind. */
+  cleaned?: boolean;
 }
 
 /** `watch.json` of the data folder: everything the watcher must not forget between two looks. */
@@ -59,6 +61,8 @@ export interface WatchDeps extends CallerDeps {
   run: (epic: string, decision?: "accept" | "keep") => Promise<EpicSummary>;
   /** Hands over a checked epic: a line per repository, and whether all of it is merged. */
   deliver: (epic: string, feature: Pick<Feature, "id" | "title">, remarks: string[]) => Promise<Delivery>;
+  /** Removes what an epic leaves behind once it is in `dev`. Returns why something was kept. */
+  cleanUp: (epic: string) => Promise<string | undefined>;
   /** Values that must never reach Linear (NFR-6). */
   secrets: () => string[];
   now?: () => Date;
@@ -89,6 +93,8 @@ export function createWatcher(deps: WatchDeps) {
     merged: profile.linear?.statuses?.done ?? "Done",
   };
   let state: State | undefined;
+  /** At the start and after every hand-over, not at every look: an epic may wait long for a human to merge it. */
+  let sweep = true;
 
   async function save(): Promise<void> {
     await writeFile(`${path}.tmp`, JSON.stringify(state, null, 2));
@@ -104,6 +110,19 @@ export function createWatcher(deps: WatchDeps) {
       else if ("status" in post) await deps.linear().move(post.issue, post.status);
       else await deps.linear().comment(post.issue, post.comment, post.body, post.tags);
       state!.outbox.shift();
+      await save();
+    }
+  }
+
+  /** Only tidiness: a failure is tried again at the next sweep and holds nothing up. */
+  async function tidy(): Promise<void> {
+    sweep = false;
+    for (const [id, feature] of Object.entries(state!.features)) {
+      if (feature.stage !== "delivered" || !feature.epic || feature.cleaned) continue;
+      const kept = await deps.cleanUp(feature.epic).catch((e: Error) => e.message);
+      log(`${id}: ${kept ? `what ${feature.epic} leaves behind is kept: ${kept}` : `removed what ${feature.epic} left behind`}`);
+      if (kept) continue;
+      feature.cleaned = true;
       await save();
     }
   }
@@ -207,6 +226,7 @@ export function createWatcher(deps: WatchDeps) {
           description: clean(`The check of ${id} noticed this and it was not fixed there. Fix all of it.\n\n${bullets(summary.remarks)}`),
         } });
       }
+      sweep = true;
       return enter(id, { ...feature, stage: "delivered" }, [
         merged ? MERGED : "Forge finished and checked this feature. **It waits for you to merge it.**",
         bullets(lines), ...(summary.remarks.length > 0 ? [`**${follow ? "Left for an issue of their own, which Forge takes up next" : "Noticed, not fixed"}**\n${bullets(summary.remarks)}`] : []),
@@ -324,6 +344,7 @@ export function createWatcher(deps: WatchDeps) {
   async function step(): Promise<boolean> {
     state ??= existsSync(path) ? JSON.parse(await readFile(path, "utf8")) : { features: {}, outbox: [] };
     await flush();
+    if (sweep) await tidy();
     const all = Object.entries(state!.features);
     const running = all.find(([, f]) => f.stage === "running");
     const planning = all.find(([, f]) => f.stage === "planning");
