@@ -137,6 +137,20 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
     }));
   }
 
+  /** The small things tickets were accepted with (gate 6), of the planned tickets or of the repairs. */
+  async function leftovers(repo: RepoProfile, ofRepairs: boolean): Promise<{ findings: Finding[]; taken: () => Promise<void> }> {
+    const tickets = (await tracker.all(epicId)).filter((t) => Boolean(t.metadata.finding) === ofRepairs
+      && (t.metadata.left as unknown[] | undefined)?.length && (profile.repos.length === 1 || t.labels.includes(`repo:${repo.id}`)));
+    return {
+      findings: tickets.flatMap((t) => (t.metadata.left as { file?: string; note: string }[]).map((f) => ({
+        title: `Left in "${t.title}"`, blocking: false, file: f.file ?? null, description: f.note, acceptance: ["Every small thing this ticket names is repaired"],
+      }))),
+      taken: async () => {
+        for (const t of tickets) await tracker.setMetadata(t.id, { left: [] });
+      },
+    };
+  }
+
   /** The tickets the check of one repository asks for. None: it passed, though small findings may be left as remarks. */
   async function check(repo: RepoProfile): Promise<NewTicket[]> {
     const epic = await workspace.epic(repo);
@@ -191,13 +205,18 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
       // Of the last check only: the reviewers name the same mistake again in every round.
       const seen = Object.fromEntries(results.flatMap((r) => (r.faults ? [[r.key, r.faults]] : [])));
       await tracker.setMetadata(epicId, { mockup_faults: { ...((await metadata()).mockup_faults as object | undefined), ...seen } });
+      // Those of the repairs count like small findings of the check, or a repair would ask for the next one without end.
+      const left = await leftovers(repo, true);
+      results.push({ key: `${repo.id}/left`, findings: left.findings, faults: undefined });
       const found = results.flatMap((r) => r.findings ?? []);
       // Small findings are repaired together with blocking ones. Alone they do not hold the epic.
       const repair = found.some((f) => f.blocking);
       for (const { key, findings } of results) {
         if (findings && (!repair || findings.length === 0)) await pass(key, commit, findings.map((f) => `${f.title}${f.file ? ` (${f.file})` : ""}: ${f.description}`));
       }
-      return repair ? repairs(found, labels) : [];
+      if (!repair) return [];
+      await left.taken();
+      return repairs(found, labels);
     } finally {
       await rm(join(workdir, DIFF_FILE), { force: true });
       await rm(join(workdir, PICTURES), { recursive: true, force: true });
@@ -215,6 +234,18 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
       return { ...summary, ...total, accepted, remarks: all(m.remarks), ...(faults.length > 0 ? { mockup_faults: faults } : {}) };
     };
     if (summary.stopped !== "idle" || (await tracker.list(epicId)).length > 0) return end(false);
+
+    // First what the tickets were accepted with: the check would only find it again and cost one more round.
+    let small = 0;
+    for (const repo of profile.repos) {
+      const left = await leftovers(repo, false);
+      for (const fix of repairs(left.findings, [`repo:${repo.id}`])) await tracker.createTicket(epicId, fix, false), small++;
+      await left.taken();
+    }
+    if (small > 0) {
+      log(`${epicId}: ${small} tickets from the small things its tickets were accepted with`);
+      continue;
+    }
 
     const rounds = Number((await metadata()).rounds ?? 0) + 1;
     const fixes: NewTicket[] = [];

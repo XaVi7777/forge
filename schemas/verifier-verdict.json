@@ -15,7 +15,8 @@
         "properties": {
           "scenario": { "type": "string" },
           "file": { "type": "string" },
-          "note": { "type": "string" }
+          "note": { "type": "string" },
+          "small": { "type": "boolean" }
         }
       }
     }

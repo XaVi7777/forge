@@ -151,7 +151,7 @@ export function verdict(
   req: AgentRequest,
   value: "accepted" | "rejected",
   reasonCode: string | null = null,
-  findings: { file?: string; note: string }[] = [],
+  findings: { file?: string; note: string; small?: boolean }[] = [],
 ): Partial<AgentResult> {
   const ticket = /^Ticket (\S+):/m.exec(req.task)![1];
   return { resultJson: { ticket, verdict: value, reason_code: reasonCode, findings } };

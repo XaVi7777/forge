@@ -6,7 +6,7 @@ export interface Verdict {
   ticket: string;
   verdict: "accepted" | "rejected";
   reason_code: string | null;
-  findings: { scenario?: string; file?: string; note: string }[];
+  findings: { scenario?: string; file?: string; note: string; /** Left as it is by an acceptance, to be repaired at the end of the epic. */ small?: boolean }[];
 }
 
 /** Reason codes a rejection may carry: data in the role's output schema, not code (FR-28). */
@@ -36,7 +36,7 @@ export function verifierTask(role: RoleSpec, ticket: Ticket, documents?: string,
     "",
     `Return the verdict as JSON: {"ticket": "${ticket.id}", "verdict": "accepted" | "rejected", ` +
       `"reason_code": null | ${reasonCodes(role).map((c) => `"${c}"`).join(" | ")}, ` +
-      `"findings": [{"file": "...", "note": "..."}]}`,
+      `"findings": [{"file": "...", "note": "...", "small": true | false}]}`,
   );
   return parts.join("\n");
 }
@@ -49,7 +49,7 @@ export function parseVerdict(value: unknown, ticketId: string, role: RoleSpec): 
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
   if (v.ticket !== ticketId) return null;
-  if (!Array.isArray(v.findings) || !v.findings.every((f) => typeof f?.note === "string")) return null;
+  if (!Array.isArray(v.findings) || !v.findings.every((f) => typeof f?.note === "string" && ["undefined", "boolean"].includes(typeof f.small))) return null;
   const accepted = v.verdict === "accepted" && v.reason_code === null;
   const rejected = v.verdict === "rejected" && typeof v.reason_code === "string" && reasonCodes(role).includes(v.reason_code);
   return accepted || rejected ? (v as unknown as Verdict) : null;
