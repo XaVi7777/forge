@@ -1,5 +1,5 @@
 ---
-roles: [planner, executor, verifier, epic-verifier, design-reviewer]
+roles: [planner, executor, verifier, look-verifier, epic-verifier, design-reviewer]
 ---
 # Layout of web interfaces
 
@@ -64,8 +64,8 @@ a rule says "even if the mockup differs" does it win over the mockup; name each 
   the focus inside, closes with Escape and returns the focus.
 - Contrast at least 4.5:1 for text and 3:1 for large text, icons and borders of controls, even if the
   mockup differs. Colour is never the only sign of a state.
-- Targets for a finger are at least 44 × 44 px, even if the mockup differs; the area may be larger than
-  what is seen. Nothing works by hover alone.
+- Targets for a finger are at least 44 × 44 px. If the mockup draws the element smaller, keep the size that
+  is seen and enlarge only the area, for example with an invisible `::after`. Nothing works by hover alone.
 - Animate only `transform` and `opacity`, and respect `prefers-reduced-motion`.
 
 ## States
