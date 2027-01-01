@@ -25,6 +25,8 @@ export interface RoleSpec {
   goal: string;
   /** The condition the agent keeps working for: checked by the provider's tool after every answer. */
   done?: string;
+  /** How often the agent may be sent back because `done` is not met. Then its work is taken as it is. For a role without `output_schema`. */
+  rounds?: number;
   model_tier: ModelTier;
   tools: string[];
   instructions: string[];

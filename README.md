@@ -515,7 +515,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 **Rules of a stack** are Markdown files in `rules/stacks/<stack>/`; the header lists the roles that get them. A repository with `stacks: [web]` in the profile gets them in every task of those roles, in every product alike. `web/layout.md` sets how interfaces are built: design tokens, `rem`, layout, screens from 320 to 2560 px, accessibility, states, and how to check it. The comparison of the running product with these rules needs `design` as well; without it reviewers only read the code. Rules of one product stay in the `AGENTS.md` of its repository.
 
-**Roles** are data in `roles/`. A role file has a goal, `done` - the condition the agent keeps working for (`/goal` of Claude Code), a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
+**Roles** are data in `roles/`. A role file has a goal, `done` - the condition the agent keeps working for (`/goal` of Claude Code), optionally `rounds` - how often it is sent back because of it, a model tier, neutral tools (`read`, `files`, `shell`) and instructions; the verifier also names the JSON schema of its verdict. Changing how an agent behaves means editing these files, not the code.
 
 **Allowing another host.** Add its exact name to `sandbox.network.allow`, for example a private package registry. Only https on port 443 and http on port 80 are served.
 

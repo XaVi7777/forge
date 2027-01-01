@@ -5,6 +5,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** Ended by `stop`. */
+  stopped?: boolean;
 }
 
 export interface ExecOptions {
@@ -13,6 +15,8 @@ export interface ExecOptions {
   timeoutMs?: number;
   /** What the process reads from its standard input. Unlike an argument or a variable (128 KB on Linux) it may be of any size. */
   input?: string;
+  /** Ends the process once it has printed this text so many times. */
+  stop?: { text: string; times: number };
 }
 
 /** Runs a process to completion. Never rejects: failures are reported in the result. */
@@ -24,13 +28,24 @@ export function exec(cmd: string, args: string[], opts: ExecOptions = {}): Promi
     let stdout = "";
     let stderr = "";
     let timedOut = false;
+    let stopped = false;
+    let searched = 0;
+    let seen = 0;
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
           child.kill("SIGKILL");
         }, opts.timeoutMs)
       : undefined;
-    child.stdout!.on("data", (d) => (stdout += d));
+    child.stdout!.on("data", (d) => {
+      stdout += d;
+      if (!opts.stop || stopped) return;
+      for (let at; (at = stdout.indexOf(opts.stop.text, searched)) >= 0; seen++) searched = at + opts.stop.text.length;
+      searched = Math.max(searched, stdout.length - opts.stop.text.length + 1); // the text may come in two pieces
+      if (seen < opts.stop.times) return;
+      stopped = true;
+      child.kill("SIGKILL");
+    });
     child.stderr!.on("data", (d) => (stderr += d));
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -38,7 +53,7 @@ export function exec(cmd: string, args: string[], opts: ExecOptions = {}): Promi
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout, stderr, timedOut });
+      resolve({ code, stdout, stderr, timedOut, stopped });
     });
   });
 }
