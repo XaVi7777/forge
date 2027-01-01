@@ -127,6 +127,31 @@ test("a red check of the whole epic is fixed before the review, and a change of 
   assert.equal(existsSync(join(agent.epicReviews[3]!.workdir, DIFF_FILE)), false);
 });
 
+test("a conflict of the finished epic with dev is resolved by an agent, and nothing with markers is checked or accepted", async () => {
+  const fx = await fixture([{ key: "a", title: "Answer" }]);
+  const agent = fakeAdapter(async (req, call) => {
+    if (call === 1) {
+      // Meanwhile somebody else merges their own version into `dev`.
+      await writeFile(join(fx.code, "answer.txt"), "ok from dev\n");
+      await execOk("git", ["add", "-A"], { cwd: fx.code });
+      await execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "other"], { cwd: fx.code });
+      return answer(req, "ok from the epic\n");
+    }
+    if (call === 2) assert.match(await readFile(join(req.workdir, "answer.txt"), "utf8"), /<<<<<<< [\s\S]*ok from the epic[\s\S]*=======[\s\S]*ok from dev[\s\S]*>>>>>>> /);
+    // The first answer forgets a marker, though the command of the project does not mind.
+    return answer(req, call === 2 ? "<<<<<<< HEAD\nok from the epic\nok from dev\n" : "ok from the epic\nok from dev\n");
+  }, undefined, async (req) => {
+    assert.equal(await readFile(join(req.workdir, "answer.txt"), "utf8"), "ok from the epic\nok from dev\n");
+    return found();
+  });
+  const summary = await fx.complete(agent);
+  assert.deepEqual([summary.accepted, summary.blocked], [true, 0]);
+  assert.match(agent.requests[1]!.task, /MERGE_CONFLICT[\s\S]*answer\.txt|answer\.txt[\s\S]*MERGE_CONFLICT/);
+  assert.equal(agent.requests.length, 3);
+  assert.equal(agent.epicReviews.length, 2);
+  await fx.git("merge-base", "--is-ancestor", "origin/dev", fx.epicBranch);
+});
+
 test("a ticket that breaks the linter goes back before it reaches the epic branch", async () => {
   const fx = await fixture([{ key: "a", title: "Answer" }]);
   await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "grep -q ok answer.txt", lint: "test ! -f broken.txt" }\n`);

@@ -155,8 +155,21 @@ export async function completeEpic(deps: EpicDeps): Promise<EpicSummary> {
   async function check(repo: RepoProfile): Promise<NewTicket[]> {
     const epic = await workspace.epic(repo);
     if (!epic) return [];
-    const { workdir, commit, diff } = epic;
+    const { workdir, commit, diff, conflicts } = epic;
     const labels = [`repo:${repo.id}`];
+    if (conflicts.length > 0) {
+      record("fail", "MERGE_CONFLICT", null);
+      log(`${epicId}: dev and the epic changed the same places of ${repo.id}: ${conflicts.join(", ")}`);
+      return [{
+        title: "Join the epic with what others have merged into dev", labels, reason: "MERGE_CONFLICT",
+        description: [
+          "The code holds the work of this epic joined with the newest `dev`. In these files both changed the same places. Where there are the markers <<<<<<<, ======= and >>>>>>>, the version of the epic is above and that of `dev` below; a file without markers was changed on one side and deleted or replaced on the other.",
+          conflicts.map((f) => `- ${f}`).join("\n"),
+          "Resolve every place so that both changes keep their purpose. What came from `dev` is finished work of others: do not drop or weaken it. Leave the rest as it is.",
+        ].join("\n\n"),
+        acceptance: "- No conflict marker is left in any file\n- What the epic added and what `dev` added both work, and the tests of both are there and pass",
+      }];
+    }
     if (!(await passed(`${repo.id}/commands`, commit))) {
       const gate = await ticketGate(
         sandbox, workdir, repo.commands, settings.epic_gate, join(dataDir, "evidence", `${epicId}-${repo.id}-${commit.slice(0, 8)}.log`), timeoutMs,
