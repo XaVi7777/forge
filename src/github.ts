@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 import type { RepoProfile } from "./config.ts";
 import { exec, execOk } from "./exec.ts";
 
@@ -36,6 +37,29 @@ export interface DeliveryOptions {
 }
 
 const CI_START_MS = 5 * 60_000; // how long after opening a pull request its workflows may still be missing
+
+/** Triggers that neither a push to the epic branch nor its pull request sets off. */
+const OTHER_TRIGGERS = ["workflow_dispatch", "workflow_call", "workflow_run", "repository_dispatch", "schedule", "release"];
+
+/** Whether GitHub may run this workflow for a pull request of `branch` into `dev`. In doubt it may. */
+export function runsOnPullRequest(workflow: string, branch: string): boolean {
+  let on: any;
+  try {
+    on = parse(workflow)?.on;
+  } catch {
+    return true;
+  }
+  if (!on) return true;
+  const triggers: [string, any][] = typeof on === "string" ? [[on, null]] : Array.isArray(on) ? on.map((name) => [name, null]) : Object.entries(on);
+  // Only a list of plain names says for sure that a branch is not meant.
+  const excludes = (branches: unknown, name: string) => branches !== undefined && [branches].flat().every((b) => typeof b === "string" && /^[\w./-]+$/.test(b) && b !== name);
+  return triggers.some(([name, filter]) => {
+    if (OTHER_TRIGGERS.includes(name)) return false;
+    if (name === "push") return !(excludes(filter?.branches, branch) || (filter?.tags && !filter.branches && !filter["branches-ignore"]));
+    if (name === "pull_request" || name === "pull_request_target") return !excludes(filter?.branches, "dev");
+    return true;
+  });
+}
 
 /**
  * Hands over the checked epic branch of every repository the epic changed (gate 9): a pull request on
@@ -91,8 +115,9 @@ export async function deliver(opts: DeliveryOptions, api = "https://api.github.c
       continue;
     }
     const { workflow_runs: runs } = await request("GET", `/actions/runs?head_sha=${commit}&per_page=100`);
-    const hasWorkflows = (await git("ls-tree", "--name-only", branch, ".github/workflows/")).stdout.trim() !== "";
-    const starting = runs.length === 0 && hasWorkflows && Date.now() - Date.parse(pull.created_at) < CI_START_MS;
+    const files = (await git("ls-tree", "-z", "--name-only", branch, ".github/workflows/")).stdout.split("\0").filter((f) => /\.ya?ml$/.test(f));
+    const workflows = await Promise.all(files.map((f) => execOk("git", ["show", `${branch}:${f}`], { cwd: cloneDir })));
+    const starting = runs.length === 0 && workflows.some((w) => runsOnPullRequest(w, branch)) && Date.now() - Date.parse(pull.created_at) < CI_START_MS;
     if (starting || runs.some((r: any) => r.status !== "completed")) throw new Error(`${id}: the workflows of ${pull.html_url} are not finished`);
     const red = runs.filter((r: any) => !["success", "skipped", "neutral"].includes(r.conclusion)).map((r: any) => r.name);
     if (red.length > 0) {
