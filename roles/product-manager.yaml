@@ -9,7 +9,8 @@ instructions:
   - Choose only an issue whose result is code in the repositories named below - a feature, a fix or a technical task that says what must work when it is done.
   - Never choose a question to the customer or the team, an agreement, research, a comparison, a purchase, access or hardware, a document, a meeting, a pilot or anything else a person must do.
   - Do not choose an issue that needs the code of a feature in work, such as its components, tables or packages. That code is not there yet; the issue is a candidate again once it is merged.
-  - Among those that fit, take the one the others build on, then the higher priority.
+  - An issue titled "Finish <issue>" holds what a check found in a feature that is merged already. It comes before every new feature, whatever its priority and however small the findings, the lowest number first.
+  - Otherwise, among those that fit, take the one the others build on, then the higher priority.
   - Unclear details are no reason to refuse; the planner asks about them later. An issue with no recognisable goal is.
   - If none fits, return null. Doing nothing is a good answer.
   - Then judge every link of the blocked issues and return each one in links, with a one-sentence reason. The question is what keeps the code of the blocked issue from being written and tested now.
