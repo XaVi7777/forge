@@ -9,6 +9,12 @@ case "$*" in
   *CUT_SHORT*) # What Claude Code leaves when it ends an argument with the judge of its goal.
     printf '{"type":"assistant","message":{"content":[{"type":"text","text":"cap=%s"}]}}\n' "${CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-none}"
     echo '{"type":"result","is_error":false,"result":""}'; exit 0 ;;
+  *JUDGED*) # An agent that works on and is sent back by the judge of its goal every time.
+    i=0; while [ $i -lt 20 ]; do i=$((i + 1))
+      printf '{"type":"assistant","message":{"id":"m%s","usage":{"input_tokens":1,"output_tokens":2},"content":[{"type":"text","text":"answer %s"}]}}\n' $i $i
+      echo '{"type":"user","isSynthetic":true,"goal_not_met":true,"message":{"role":"user","content":[{"type":"text","text":"Stop hook feedback: not met"}]}}'
+      sleep 1
+    done; sleep 600 ;;
   *BADTOKEN*) echo '{"type":"result","is_error":true,"api_error_status":401,"result":"Failed to authenticate"}'; exit 1 ;;
   *LIMIT_WITH_RESET*)
     limit_event rejected 4102444800 4102790400

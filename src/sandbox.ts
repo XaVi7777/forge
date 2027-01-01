@@ -10,6 +10,8 @@ export interface SandboxRunOptions {
   timeoutMs?: number;
   /** What the command reads from its standard input. */
   input?: string;
+  /** Ends the command once it has printed this text so many times. */
+  stop?: { text: string; times: number };
   /** The command can read `workdir` but not change it (FR-29). */
   readOnly?: boolean;
   /** A folder of product documents, mounted read-only at `KNOWLEDGE_DIR`, outside the worktree (design 9.1). */
@@ -154,7 +156,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,
         ],
-        { env: { ...clientEnv, ...env }, timeoutMs: opts.timeoutMs, input: opts.input },
+        { env: { ...clientEnv, ...env }, timeoutMs: opts.timeoutMs, input: opts.input, stop: opts.stop },
       );
       let result: ExecResult;
       try {
@@ -169,7 +171,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
       } catch (e) {
         return { code: null, stdout: "", stderr: String(e), timedOut: false };
       }
-      // A timeout kills only the docker client; make sure the container is gone too.
+      // A timeout or `stop` kills only the docker client; make sure the container is gone too.
       await exec("docker", ["rm", "--force", name]);
       return result;
     },
@@ -180,6 +182,6 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
 export function hostSandbox(): Sandbox {
   return {
     run: (workdir, argv, opts = {}) =>
-      exec(argv[0]!, argv.slice(1), { cwd: workdir, env: { ...process.env, ...opts.env }, timeoutMs: opts.timeoutMs, input: opts.input }),
+      exec(argv[0]!, argv.slice(1), { cwd: workdir, env: { ...process.env, ...opts.env }, timeoutMs: opts.timeoutMs, input: opts.input, stop: opts.stop }),
   };
 }

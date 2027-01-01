@@ -35,9 +35,13 @@ function resetsAt(events: any[]): string | undefined {
  * running would wait for its time limit with the result ready. Without them a server started with `&` ends with the
  * container. A long command is then not moved to the background either and needs the time to finish.
  * The model that judges the goal does not keep to the limit of rounds in it: agents were sent back over twenty
- * times. The last variable ends an agent that is sent back a third time in a row without having used a tool.
+ * times. The last variable ends an agent that is sent back a third time in a row without having used a tool;
+ * `rounds` of a role ends one that does use tools in between.
  */
 const SHELL_ENV = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_DEFAULT_TIMEOUT_MS: "600000", CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: "2" };
+
+/** In the stream, the record of an agent that was sent back. In a text of the agent the quotes would be escaped. */
+const SENT_BACK = '"goal_not_met":true';
 
 const TASK_FILE = "/tmp/task.md";
 /** The model that judges the condition sees only the conversation, not the system prompt: without this it does not know the criteria. */
@@ -82,7 +86,7 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
          ...(req.role.output_schema ? ["--json-schema", JSON.stringify(req.role.output_schema)] : [])],
         // A role with no writing tool cannot change the worktree by any other means either (FR-29).
         { env: { CLAUDE_CODE_OAUTH_TOKEN: token, ...SHELL_ENV },
-          input: req.role.done ? req.task : undefined, timeoutMs: req.timeoutMs, knowledge: req.knowledge, readOnly: req.role.tools.every((t) => t === "read") },
+          input: req.role.done ? req.task : undefined, timeoutMs: req.timeoutMs, knowledge: req.knowledge, stop: req.role.rounds ? { text: SENT_BACK, times: req.role.rounds } : undefined, readOnly: req.role.tools.every((t) => t === "read") },
       );
       const durationS = Math.round((Date.now() - started) / 1000);
       await mkdir(dirname(req.logPath), { recursive: true });
@@ -97,7 +101,12 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
           return [];
         }
       });
-      const out = events.findLast((e) => e?.type === "result");
+      // An agent ended by `rounds` leaves no result record: its usage is in its messages, each of which comes in several events.
+      const messages = new Map(events.filter((e) => e?.type === "assistant").map((e) => [e.message?.id, e.message?.usage]));
+      const sum = (key: string) => [...messages.values()].reduce((n, u) => n + (u?.[key] ?? 0), 0);
+      const out = events.findLast((e) => e?.type === "result") ?? (r.stopped
+        ? { usage: Object.fromEntries(["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].map((k) => [k, sum(k)])) }
+        : undefined);
       if (!out) return { ...base, status: "crash", summary: `no result (exit ${r.code})`, usage: { durationS } };
       const u = out.usage ?? {};
       const usage = {

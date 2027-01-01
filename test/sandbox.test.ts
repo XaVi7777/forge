@@ -197,6 +197,12 @@ test("an agent that only argues with the judge of its goal is ended, and its las
   assert.deepEqual([result.status, result.summary], ["done", "cap=2"]);
 });
 
+test("an agent is ended when the judge of its goal has sent it back as often as its role allows, and its last words are the report", async () => {
+  const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });
+  const result = await adapter.run({ ...(await request(await tempDir(), "t")), role: { ...ROLE, done: "JUDGED", rounds: 3 } });
+  assert.deepEqual([result.status, result.summary, result.usage.tokensOut], ["done", "answer 3", 6]);
+});
+
 test("a role without a writing tool gets the worktree read-only", async () => {
   const workdir = await tempDir();
   await writeFile(join(workdir, "code.txt"), "the diff");
