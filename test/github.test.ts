@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execOk } from "../src/exec.ts";
-import { deliver, githubRepo } from "../src/github.ts";
+import { deliver, githubRepo, runsOnPullRequest } from "../src/github.ts";
 
 test("a GitHub repository is recognised in every form of its URL", () => {
   for (const url of ["https://github.com/o/r.js.git", "https://github.com/o/r.js", "git@github.com:o/r.js.git", "ssh://git@github.com/o/r.js"]) assert.equal(githubRepo(url), "o/r.js");
@@ -14,7 +14,7 @@ test("a GitHub repository is recognised in every form of its URL", () => {
 });
 
 /** Clones with an epic branch, a folder that stands for github.com, and a GitHub API the test edits. */
-async function github(ids: string[], branch = "dev") {
+async function github(ids: string[], branch = "dev", workflow?: string) {
   const root = await mkdtemp(join(tmpdir(), "forge-github-"));
   const git = (cwd: string, ...args: string[]) => execOk("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", ...args], { cwd });
   const remote = join(root, "o", "r.git");
@@ -30,6 +30,11 @@ async function github(ids: string[], branch = "dev") {
     await git(clone, "update-ref", `refs/remotes/origin/${branch}`, branch);
     await git(clone, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`);
     await git(clone, "checkout", "-q", "-b", "epic/x");
+    if (workflow) {
+      await mkdir(join(clone, ".github", "workflows"), { recursive: true });
+      await writeFile(join(clone, ".github", "workflows", "ci.yml"), workflow);
+      await git(clone, "add", ".");
+    }
     if (id !== "untouched") await git(clone, "commit", "-q", "--allow-empty", "-m", "work");
   }
   const hub = { pulls: [] as any[], runs: [] as any[], behind: 0, merges: [] as any[], auth: new Set<string | undefined>() };
@@ -115,4 +120,33 @@ test("red workflows, a repository without dev and a local one leave the merge to
   } finally {
     main.close();
   }
+});
+
+test("the merge waits for workflows that have yet to start, but not for those a pull request does not start", async () => {
+  const waits = await github(["app"], "dev", "on: pull_request\njobs: {}\n");
+  try {
+    await assert.rejects(waits.go(), /workflows .* not finished/);
+  } finally {
+    waits.close();
+  }
+  const images = await github(["app"], "dev", "on:\n  push:\n    branches: [dev]\njobs: {}\n");
+  try {
+    assert.equal((await images.go()).merged, true);
+  } finally {
+    images.close();
+  }
+});
+
+test("whether a workflow runs for a pull request into dev is read from its triggers, and doubt means yes", () => {
+  const runs = (on: string) => runsOnPullRequest(`on: ${on}\njobs: {}\n`, "epic/x");
+  for (const on of [
+    "push", "pull_request", "[workflow_dispatch, pull_request]", "{ pull_request: { branches: [dev] } }", "{ pull_request: { branches: ['d*'] } }", "{ pull_request_target: }",
+    "{ push: { branches: ['epic/**'] } }", "{ push: { branches: [epic/x] } }", "{ push: { branches: ['**', '!main'] } }", "{ push: { branches-ignore: [main] } }",
+    "{ push: { branches: [dev], tags: ['v*'] }, pull_request: }", "create", "something_new",
+  ]) assert.equal(runs(on), true, on);
+  for (const on of [
+    "workflow_dispatch", "{ schedule: [{ cron: '0 0 * * *' }] }", "{ push: { branches: [dev, main] } }", "{ push: { branches: dev } }", "{ push: { tags: ['v*'] } }",
+    "{ push: { branches: [dev] }, pull_request: { branches: [main] }, workflow_dispatch: }",
+  ]) assert.equal(runs(on), false, on);
+  for (const text of ["", "jobs: {}", "on: [", "just text"]) assert.equal(runsOnPullRequest(text, "epic/x"), true, text);
 });
