@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parse } from "yaml";
 import type { RepoProfile } from "./config.ts";
@@ -136,4 +137,51 @@ export async function deliver(opts: DeliveryOptions, api = "https://api.github.c
     lines.push(merged ? `${id}: ${pull.html_url}, merged into \`dev\`` : `${id}: ${pull.html_url} into \`dev\`, not merged because of the others`);
   }
   return { lines, merged };
+}
+
+/**
+ * Removes what an epic leaves behind once all of it is in `dev`: its branch on GitHub and here, the branches and working
+ * copies of its tickets, its logs, evidence and documents. The journal and the tickets in beads stay.
+ * Returns why something was kept: a commit that is not in `dev` is never thrown away.
+ */
+export async function cleanUp(opts: { dataDir: string; repos: RepoProfile[]; epic: string; tickets: string[]; token: () => string }): Promise<string | undefined> {
+  const { dataDir, epic, tickets } = opts;
+  const branch = `epic/${epic}`;
+  const clones = opts.repos.map(({ id, url }) => {
+    const repo = githubRepo(url);
+    const cwd = join(dataDir, "repos", id);
+    const env = repo ? { ...process.env, ...gitAuth(opts.token()) } : process.env;
+    return { id, cwd, git: (...args: string[]) => exec("git", args, { cwd, env }), ok: (...args: string[]) => execOk("git", args, { cwd, env }), remote: repo && `https://github.com/${repo}.git` };
+  }).filter((c) => existsSync(c.cwd));
+
+  // First look everywhere, then remove: an epic that waits for a human in one repository stays whole.
+  const inDev = async (git: (typeof clones)[number]["git"], commit: string) => (await git("merge-base", "--is-ancestor", commit, "origin/dev")).code === 0;
+  const pushed = new Map<string, string>();
+  for (const { id, git, ok, remote } of clones) {
+    await ok("fetch", "-q", "origin");
+    if ((await git("rev-parse", "--verify", "-q", branch)).code === 0 && !(await inDev(git, branch))) return `${id}: ${branch} is not in dev`;
+    const commit = remote && (await ok("ls-remote", remote, `refs/heads/${branch}`)).split("\t")[0];
+    if (!commit) continue;
+    if (!(await inDev(git, commit))) return `${id}: ${branch} on GitHub has commits that are not in dev`;
+    pushed.set(id, commit);
+  }
+
+  for (const { id, git, ok, remote } of clones) {
+    const commit = pushed.get(id);
+    // Only the commit that was looked at: somebody may push in between.
+    if (commit) await ok("push", "-q", `--force-with-lease=refs/heads/${branch}:${commit}`, remote!, `:refs/heads/${branch}`);
+    // The working copy of the check is shared by all epics, so only the epic the clone stands on may remove it.
+    const current = (await git("symbolic-ref", "-q", "--short", "HEAD")).stdout.trim() === branch;
+    for (const name of [...tickets, ...(current ? ["epic"] : [])]) await rm(join(dataDir, "worktrees", id, name), { recursive: true, force: true });
+    await ok("worktree", "prune");
+    if (current) await ok("checkout", "-q", "-f", "--detach", "origin/dev");
+    for (const name of [branch, ...tickets.map((t) => `ticket/${t}`)]) await git("branch", "-q", "-D", name);
+    await ok("fetch", "-q", "--prune", "origin");
+  }
+  for (const folder of ["logs", "evidence"]) {
+    const files = existsSync(join(dataDir, folder)) ? await readdir(join(dataDir, folder)) : [];
+    for (const file of files) if ([epic, ...tickets].some((t) => file.startsWith(`${t}-`))) await rm(join(dataDir, folder, file), { recursive: true, force: true });
+  }
+  await rm(join(dataDir, "knowledge", epic), { recursive: true, force: true });
+  return undefined;
 }
