@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { execOk } from "../src/exec.ts";
 import { DIFF_FILE } from "../src/verifier.ts";
-import { answer, fakeAdapter, fixture } from "./helpers.ts";
+import { answer, fakeAdapter, fixture, verdict } from "./helpers.ts";
 
 const finding = (title: string, blocking: boolean) => ({ title, blocking, file: "answer.txt", description: `Because ${title}`, acceptance: ["it is fixed"] });
 const found = (...findings: object[]) => ({ resultJson: { summary: "s", findings } });
@@ -36,6 +36,32 @@ test("tickets go straight to the merge queue; what the reviewers find is repaire
   assert.equal(again.accepted, true);
   assert.deepEqual(again.remarks, summary.remarks, "remarks survive a restart");
   assert.equal(agent.epicReviews.length, 4, "a checked commit is not checked again");
+});
+
+test("small things a ticket was accepted with are repaired before the epic is checked, those of a repair do not go round again", async () => {
+  const fx = await fixture([{ key: "a", title: "Button" }]);
+  await writeFile(join(fx.service, "product.yaml"), `repos:\n  - id: app\n    url: ${fx.code}\n    commands: { test: "true" }\n    design: { mockups: design, start: "npm start", url: "http://localhost:3000", paths: [web] }\n`);
+  const agent = fakeAdapter(
+    async (req, call) => {
+      await mkdir(join(req.workdir, "web"), { recursive: true });
+      await writeFile(join(req.workdir, "web", "a.css"), `${call}\n`);
+    },
+    async (req, call) => verdict(req, "accepted", null, call === 1
+      ? [{ file: "web/a.css", note: "The gap is 14 px, not 20", small: true }, { note: "The colour was checked" }]
+      : [{ file: "web/a.css", note: "The icon is a little low", small: true }]),
+    async () => {
+      assert.equal(agent.requests.length, 2, "the epic is checked after the repair");
+      return found();
+    },
+  );
+  const summary = await fx.complete(agent);
+  assert.deepEqual([summary.accepted, summary.closed, summary.blocked], [true, 2, 0]);
+  assert.match(agent.requests[1]!.task, /Button[\s\S]*The gap is 14 px, not 20[\s\S]*web\/a\.css/);
+  assert.doesNotMatch(agent.requests[1]!.task, /The colour was checked/);
+  assert.equal(summary.remarks.length, 1);
+  assert.match(summary.remarks[0]!, /The icon is a little low/);
+  assert.deepEqual((await fx.complete(agent)).remarks, summary.remarks, "a restart repeats nothing");
+  assert.equal(agent.requests.length, 2);
 });
 
 test("when the rounds are used up the findings wait for a human as blocked tickets", async () => {

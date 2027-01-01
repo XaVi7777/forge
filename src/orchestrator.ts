@@ -261,8 +261,11 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     });
     if (!accepted) return sendBack(ticket, attempt, verdict.reason_code!, evidence);
 
+    const left = verdict.findings.filter((f) => f.small).map(({ file, note }) => ({ file, note }));
+    // Also when there is nothing: an earlier acceptance may have been returned by the merge queue.
+    if (left.length > 0 || ticket.metadata.left) await tracker.setMetadata(id, { left });
     await tracker.setStatus(id, "merge_queue");
-    log(`${id} accepted, in the merge queue`);
+    log(`${id} accepted${left.length > 0 ? ` with ${left.length} small things left` : ""}, in the merge queue`);
     return "queued";
   }
 
