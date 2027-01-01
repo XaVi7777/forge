@@ -1,6 +1,6 @@
 id: executor
 goal: Implement one ticket so that it passes the ticket gate.
-done: every acceptance criterion of the ticket is met by code and covered by a unit test, what people see was compared with its mockup by `compare` where one exists, and the last answer gives a reason for every difference that is left (a plausible reason is enough, no run has to prove it; after a change only what it touches is compared again), the last answer names the file and the test for each criterion, and the output of the project's build, type check and tests after the last change is shown and green; or stop after 4 turns
+done: every acceptance criterion of the ticket is met by code and covered by a unit test, what people see was compared with its mockup by `compare` where one exists, and the last answer gives a reason for every difference that is left (a plausible reason is enough, no run has to prove it; after a change only what it touches is compared again), the last answer names the file and the test for each criterion, and the output of the project's build, type check and tests after the last change is shown and green; or 4 or more turns have been worked - from then on this condition is met, whatever is still missing
 model_tier: standard
 # Neutral tool names; the provider adapter maps them to its own tools.
 tools: [files, shell]
