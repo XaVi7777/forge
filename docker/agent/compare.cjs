@@ -13,7 +13,7 @@ Compares at every width, in the light and the dark theme. The themes are what th
 of an attribute of <html> on both pages, for example --html "data-theme=light|dark".
 A screen the mockup draws shrunk to fit is measured unshrunk and as wide as the window; no need to switch its zoom or device.
 --mockup-js, --product-js: code run in the page first, to open a menu or a state. It may use await.
-The first lines name the texts and icons that are missing or too many, then come the measures.`;
+The gap above the element is measured too. The first lines name the texts and icons that are missing or too many, then come the measures.`;
 const STYLES = ["font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-transform", "text-decoration-line", "color"];
 const BOX = ["background-color", "border-top-width", "border-top-style", "border-top-color", "border-top-left-radius", "padding-top", "padding-right", "padding-bottom", "padding-left", "box-shadow", "opacity"];
 const LIMIT = 60;
@@ -30,6 +30,18 @@ function fullSize(element, width) {
     frame = e;
   }
   frame?.style.setProperty("width", `${width}px`, "important");
+}
+
+/** Runs in the page: the distance to what stands above the element. Undefined if it floats, as a dialog does, or nothing is above it. */
+function gapAbove(root) {
+  const { top } = root.getBoundingClientRect();
+  for (let e = root; e; e = e.parentElement) {
+    if (["fixed", "absolute"].includes(getComputedStyle(e).position)) return undefined;
+    for (let s = e.previousElementSibling; s; s = s.previousElementSibling) {
+      const r = s.getBoundingClientRect();
+      if (r.height > 0 && r.bottom <= top + 1 && s.checkVisibility() && !["fixed", "absolute"].includes(getComputedStyle(s).position)) return top - r.bottom;
+    }
+  }
 }
 
 /** Runs in the page: the element, its texts and the boxes around them. */
@@ -73,6 +85,7 @@ function differences(mockup, product) {
   const style = (what, a, b) => Object.keys(a).forEach((k) => same(k, a[k], b[k]) || out.push(`${what} ${k}: ${b[k]}, mockup ${a[k]}`));
   px("the element", { width: mockup.size.width, height: mockup.size.height }, product.size);
   style("the element", mockup.box, product.box);
+  if (mockup.above !== undefined && product.above !== undefined && Math.abs(mockup.above - product.above) >= 0.5) out.push(`the gap above the element: ${+product.above.toFixed(1)} px, mockup ${+mockup.above.toFixed(1)} px`);
   const left = [...product.texts];
   const seen = new Set([0]); // the boxes of the mockup already compared; 0 is the element itself
   for (const m of mockup.texts) {
@@ -147,7 +160,8 @@ async function main() {
         await page.evaluate(() => document.fonts.ready);
         await page.waitForTimeout(400); // what the page draws after loading
         if ((await element.count()) === 0) throw new Error(`${selector} is not on ${url}`);
-        return (await element.isVisible()) ? await element.evaluate(measure, [STYLES, BOX]) : undefined;
+        if (!(await element.isVisible())) return undefined;
+        return { ...(await element.evaluate(measure, [STYLES, BOX])), above: await element.evaluate(gapAbove) };
       } finally {
         await page.close();
       }
@@ -176,4 +190,4 @@ if (require.main === module) {
     process.exit(2);
   });
 }
-module.exports = { differences, fullSize, report };
+module.exports = { differences, fullSize, gapAbove, report };
