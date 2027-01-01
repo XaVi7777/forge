@@ -125,6 +125,33 @@ test("a screen that a mockup draws shrunk to fit its page is measured at full si
   assert.deepEqual([page.set, plain.set], [[], []], "a mockup at full size stays as it is");
 });
 
+test("the gap above an element is measured too, wherever the page keeps the block above it", (t) => {
+  const { gapAbove, differences } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
+  t.after(() => Reflect.deleteProperty(globalThis, "getComputedStyle"));
+  Object.assign(globalThis, { getComputedStyle: (e: { position?: string }) => ({ position: e.position ?? "static" }) });
+  interface Node { parentElement: Node | null; previousElementSibling: Node | null; position?: string }
+  const node = (top: number, bottom: number, children: Node[] = [], position?: string): Node => {
+    const e = { parentElement: null, previousElementSibling: null, position, checkVisibility: () => bottom > top, getBoundingClientRect: () => ({ top, bottom, height: bottom - top }) };
+    children.forEach((c, i) => Object.assign(c, { parentElement: e, previousElementSibling: children[i - 1] ?? null }));
+    return e;
+  };
+  // The mockup: the card in a grid of its own. The product: beside the head, after an element that takes no place.
+  const card = node(120, 300);
+  node(0, 300, [node(0, 100), node(120, 300, [card])]);
+  const own = node(114, 300);
+  node(0, 300, [node(0, 100), node(100, 100), own]);
+  assert.deepEqual([gapAbove(card), gapAbove(own)], [20, 14]);
+  const inRow = node(50, 80);
+  node(0, 80, [node(0, 40), node(50, 80, [node(50, 80), inRow])]);
+  assert.equal(gapAbove(inRow), 10, "what stands beside it is not above it");
+  const dialog = node(200, 300, [], "fixed");
+  node(0, 300, [node(0, 100), dialog]);
+  assert.equal(gapAbove(dialog), undefined, "a dialog floats");
+  const side = (above?: number) => ({ size: { width: 1, height: 1 }, box: {}, texts: [], shapes: [], above });
+  assert.deepEqual(differences(side(20), side(14)), ["the gap above the element: 14 px, mockup 20 px"]);
+  assert.deepEqual(differences(side(20), side()), []);
+});
+
 test("what the product does not show comes first, in one line, so that a cut or filtered output still has it", () => {
   const { report } = createRequire(import.meta.url)("../docker/agent/compare.cjs");
   const found = new Map([
