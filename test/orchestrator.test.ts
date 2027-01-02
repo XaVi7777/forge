@@ -341,6 +341,18 @@ test("whatever the verifier does to the working folder or the ticket branch does
   assert.equal((await fx.git("ls-tree", "-r", "--name-only", fx.epicBranch)).trim(), "README.md\nanswer.txt");
 });
 
+test("an attempt ended by its time budget is returned for that reason, whatever the clock of the machine says", async () => {
+  const fx = await fixture([{ key: "a", title: "Write the answer" }]);
+  const agent = fakeAdapter(async (req, call) => {
+    if (call === 1) return { status: "failed" as const, timedOut: true, usage: { durationS: 1 } };
+    await answer(req, "ok\n");
+  });
+
+  await (await fx.orchestrator(agent)).run();
+
+  assert.equal(fx.journal.agentCalls(fx.ids.a!)[0]?.reason_code, "BUDGET_EXCEEDED");
+});
+
 test("crashes are counted in a row: a call that did not crash resets the counter", async () => {
   const fx = await fixture([{ key: "a", title: "Write the answer" }]);
   // crash, crash, a red gate, crash, crash, done: four crashes, never three in a row.

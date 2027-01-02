@@ -271,6 +271,7 @@ test("a timed out agent is reported as failed and its container is removed", asy
 
   assert.equal(result.status, "failed");
   assert.equal(result.summary, "timed out");
+  assert.equal(result.timedOut, true);
   const left = await execOk("docker", ["ps", "-aq", "--filter", `ancestor=${IMAGE}`]);
   assert.equal(left.trim(), "");
 });

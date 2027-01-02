@@ -235,7 +235,7 @@ export function createOrchestrator(deps: OrchestratorDeps) {
     }
     const at = new Date().toISOString();
     if (!verdict) {
-      const reason = result.status === "failed" && result.usage.durationS * 1000 >= timeoutMs ? "BUDGET_EXCEEDED" : "AGENT_CRASH";
+      const reason = result.timedOut ? "BUDGET_EXCEEDED" : "AGENT_CRASH";
       journalCall(verifier, id, repo, account, attempt, started, result, result.status === "crash" ? "crash" : "fail", reason);
       journal.gateResult({ run_id: runId, ticket_id: id, gate: 6, verdict: "fail", reason_code: reason, evidence_path: result.logPath, at });
       const crashes = Number(ticket.metadata.crashes ?? 0) + 1;
@@ -358,11 +358,10 @@ export function createOrchestrator(deps: OrchestratorDeps) {
       logPath: join(dataDir, "logs", `${id}-${started.getTime()}.log`),
     });
     pool.report(account, result);
-    const overBudget = result.status === "failed" && result.usage.durationS * 1000 >= timeoutMs;
     const callReason =
       result.status === "crash" ? "AGENT_CRASH"
       : result.status === "limit" ? "LIMIT_HIT"
-      : overBudget ? "BUDGET_EXCEEDED"
+      : result.timedOut ? "BUDGET_EXCEEDED"
       : result.status === "failed" ? "CRITERIA_NOT_MET"
       : null;
     journalCall(

@@ -92,7 +92,7 @@ export function claudeAdapter(opts: ClaudeAdapterOptions): ProviderAdapter {
       await mkdir(dirname(req.logPath), { recursive: true });
       await writeFile(req.logPath, r.stdout + (r.stderr ? `\n[stderr]\n${r.stderr}` : ""));
 
-      if (r.timedOut) return { ...base, status: "failed", summary: "timed out", usage: { durationS } };
+      if (r.timedOut) return { ...base, status: "failed", timedOut: true, summary: "timed out", usage: { durationS } };
 
       const events: any[] = r.stdout.split("\n").flatMap((line) => {
         try {
