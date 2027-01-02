@@ -134,7 +134,7 @@ These repositories and folders take part in a run:
 | A Claude subscription | | Agents run on subscriptions, not API keys |
 | Internet | | The agent reaches the npm registry, Prisma engines, GitHub and the Anthropic API |
 
-Docker memory: every container is capped at 4 GB and four tickets run at once by default, so give Docker 16 GB or lower `limits.parallel`.
+Docker memory: every container is capped at 4 GB and up to four tickets run at once by default. Forge takes fewer at a time if Docker has less memory than that (with 12 GB two) and says so at the start. For four, give Docker a little more than 16 GB.
 
 ### Windows
 
@@ -495,7 +495,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `limits.restarts` | 2 | Such new starts before the ticket is blocked and you are asked |
 | `limits.crashes` | 3 | Agent crashes in a row before a ticket is blocked |
 | `limits.ticket_minutes` | 60 | Time budget of one attempt; a project profile can override it |
-| `limits.parallel` | 4 | Tickets worked on by agents at the same time |
+| `limits.parallel` | 4 | Tickets worked on by agents at the same time; fewer if the memory of Docker holds fewer containers of `sandbox.memory` |
 | `lease.heartbeat_seconds` | 60 | How often the lease of a ticket in work is refreshed |
 | `lease.reclaim_grace_seconds` | 60 | How long a lease must be expired before its ticket returns to the queue |
 | `lease.poll_seconds` | 30 | How often a run waiting for such a lease looks again |

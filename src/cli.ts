@@ -16,7 +16,7 @@ import { completeEpic, type EpicSummary } from "./epic.ts";
 import { createOrchestrator } from "./orchestrator.ts";
 import { fetchPackages } from "./packages.ts";
 import { createPlanner, planText } from "./planner.ts";
-import { dockerSandbox, type Sandbox } from "./sandbox.ts";
+import { containersThatFit, dockerSandbox, type Sandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
 import { createWatcher } from "./watch.ts";
 import { gitWorkspace } from "./workspace.ts";
@@ -91,6 +91,7 @@ try {
 const journal = openJournal(join(dataDir, "forge.db"));
 // Alone on the data folder, so whatever containers carry its label were left by a dead orchestrator.
 const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
+await fitParallel();
 const summary = await runEpic(values.epic!, { pool, journal, sandbox, knowledge });
 journal.close();
 unlock();
@@ -102,6 +103,14 @@ if (summary.stopped === "knowledge_changed") {
 for (const a of pool.accounts()) {
   if (a.rejectedAt) console.log(`Account ${a.id}: token rejected, replace ACCOUNT_TOKEN_${a.id} in ${keys.path}`);
   else if (a.pausedUntil) console.log(`Account ${a.id}: limit, paused until ${a.pausedUntil}`);
+}
+
+/** Lowers `limits.parallel` to what the memory of Docker holds (FR-10). */
+async function fitParallel(): Promise<void> {
+  const fit = await containersThatFit(settings.sandbox.memory);
+  if (fit >= settings.limits.parallel) return;
+  log(`tickets at a time: ${fit} instead of ${settings.limits.parallel}, the memory of Docker holds no more containers of ${settings.sandbox.memory}`);
+  settings.limits.parallel = fit;
 }
 
 function openPool(): AccountPool {
@@ -148,6 +157,7 @@ async function watch(): Promise<never> {
   const pool = openPool();
   const journal = openJournal(join(dataDir, "forge.db"));
   const sandbox = await dockerSandbox(settings.sandbox, { dataDir });
+  await fitParallel();
   const common = { tracker, journal, pool, profile, settings, dataDir, log, adapter: claudeAdapter({ sandbox }), runId: `watch-${new Date().toISOString()}` };
   const plannerRole = await loadRole("planner");
   const watcher = createWatcher({
