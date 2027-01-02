@@ -1,0 +1,15 @@
+#!/bin/sh
+# In front of pnpm. Packages that Forge has downloaded for all containers lie in /packages, read-only: pnpm's own
+# store starts as links to them, so that only what is missing is downloaded. Where /packages can be written, Forge is filling it.
+if (: > /packages/.writable) 2>/dev/null; then
+  export npm_config_store_dir=/packages/pnpm
+elif [ -d /packages/pnpm ] && [ ! -e "$npm_config_store_dir" ]; then
+  case " $* " in
+    *" install "* | *" i "* | *" ci "* | *" add "* | *" update "* | *" up "* | *" fetch "* | *" dlx "*)
+      # Whole or not at all: two commands may start at the same time.
+      own=$npm_config_store_dir.$$
+      cp -rs /packages/pnpm "$own" && mv -T "$own" "$npm_config_store_dir" 2>/dev/null || rm -rf "$own"
+      ;;
+  esac
+fi
+exec /usr/local/bin/pnpm "$@"

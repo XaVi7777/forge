@@ -153,7 +153,7 @@ Forge runs on Windows directly, in PowerShell or any other terminal; WSL is not 
 git clone https://github.com/XaVi7777/forge.git
 cd forge
 npm install          # dependencies; also enables the git hooks of this repository
-npm run agent-image  # builds the sandbox image forge-agent:8 (about 2 GB, with a browser)
+npm run agent-image  # builds the sandbox image forge-agent:9 (about 2 GB, with a browser)
 ```
 
 Check the installation (about 7 minutes; needs Docker running and internet):
@@ -229,6 +229,7 @@ repos:
       typecheck: "npm run typecheck"
       lint: "npm run lint"
       test: "npm test"
+    packages: "pnpm fetch"        # optional, pnpm only: downloads the packages once for all containers, see The sandbox
     stacks: [web]                 # optional: whose rules agents get, folders of rules/stacks/ in Forge
     design:                       # optional: for a repository with a user interface
       mockups: design             # the folder of the approved mockups, HTML files, in the repository
@@ -239,7 +240,7 @@ budgets:
   ticket_minutes: 60              # optional: time budget of one attempt
 ```
 
-For the example leave only `test: "npm test"` in `commands` and no `stacks` or `design`. The commands run inside the sandbox container, in the ticket's working copy.
+For the example leave only `test: "npm test"` in `commands` and no `packages`, `stacks` or `design`. The commands run inside the sandbox container, in the ticket's working copy.
 
 ### 5. Write the plan and load it into beads
 
@@ -437,6 +438,7 @@ Everything a run produces is in the data folder:
   watch.json            where `forge watch` is with every feature
   repos/<repo id>/      Forge's clone of the code repository; the epic branch is here
   worktrees/<repo id>/<ticket id>/   working copies of tickets in work; removed when a ticket is closed
+  packages/             packages downloaded once for all containers
   logs/                 the raw output of every agent call
   evidence/             check logs of the gates and the verifier's verdicts
   forge.db              the journal (SQLite)
@@ -503,7 +505,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 | `watch.quiet_seconds` | 60 | How long nobody must have added to an answer before it is taken |
 | `watch.retry_minutes` | 15 | The longest pause between tries while something keeps failing |
 | `models.strong` / `standard` / `cheap` | `opus` / `sonnet` / `haiku` | Model tier to provider model; the only place that names models |
-| `sandbox.image` | `forge-agent:8` | The image agents and checks run in |
+| `sandbox.image` | `forge-agent:9` | The image agents and checks run in |
 | `sandbox.memory`, `sandbox.cpus` | `4g`, 2 | Limits of one container |
 | `sandbox.network.allow` | npm registry, Prisma engines, GitHub, Anthropic API | The only hosts a container can reach |
 | `limits.epic_rounds` | 12 | Checks of a whole epic after which you are asked about serious findings |
@@ -519,7 +521,7 @@ Platform defaults are in `config/settings.yaml`. Numbers marked `proposed` there
 
 **Allowing another host.** Add its exact name to `sandbox.network.allow`, for example a private package registry. Only https on port 443 and http on port 80 are served.
 
-**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, pnpm, git and Claude Code. A product on another stack needs its toolchain added there (then `npm run agent-image`) and its package hosts added to the allowlist.
+**Another stack.** The sandbox image in `docker/agent/Dockerfile` has Node 24, pnpm, git and Claude Code. A product on another stack needs its toolchain added there, for `packages` also a script like `docker/agent/pnpm` (then `npm run agent-image`) and its package hosts added to the allowlist.
 
 **More accounts.** Add more lines `ACCOUNT_TOKEN_<id>=<token>` to `.env`. They are used in turn.
 
@@ -603,11 +605,13 @@ If Linear is unreachable during a run, the run goes on with the saved copy.
 Agents get a shell, so what they can reach is limited by the environment, not by instructions:
 
 - Every agent call and every check command runs in its own throwaway container, as the host user, with no extra privileges.
-- The container sees only the ticket's working copy and, read-only, the product documents of the agent's role. Not the rest of the machine, not the data folder, not other tickets, not the Docker socket.
+- The container sees only the ticket's working copy and, read-only, the product documents of the agent's role and the packages already downloaded. Not the rest of the machine, not the data folder, not other tickets, not the Docker socket.
 - The verifier's working copy is read-only.
 - The network is closed. Containers sit on a Docker network with no route out; the only exit is a proxy that serves the hosts from the allowlist and refuses everything else, including direct IP connections and DNS.
 - The only credential an agent gets is the subscription token of its account. An API key in your environment never reaches it.
 - Git does not work inside the container. The orchestrator makes every commit, as `forge <forge@localhost>`.
+
+**Packages.** A new container has no packages, and without `packages` in the profile every one downloads them again. With it Forge runs that command on the code of `dev` when an epic starts or goes on, if `dev` has changed since, and keeps the result in `packages/` of the data folder. Containers start from there and download only what is missing; they cannot change what others use. If the download fails, work goes on without it, and what was downloaded is kept. The folder only grows: to start afresh, stop Forge and delete it.
 
 The proxy container (`forge-proxy-…`) keeps running between runs; that is intended.
 
@@ -630,7 +634,7 @@ The proxy container (`forge-proxy-…`) keeps running between runs; that is inte
 
 | Message or symptom | Cause and fix |
 |---|---|
-| `Sandbox image forge-agent:8 is not available` | Run `npm run agent-image`. Docker must be running |
+| `Sandbox image forge-agent:9 is not available` | Run `npm run agent-image`. Docker must be running |
 | `No accounts: add a line ACCOUNT_TOKEN_<id>=<token> …` | Put the token into `.env` of the data folder as in the quick start. Files `accounts/<id>.token` of older versions are no longer read |
 | `Key file … must have permissions 600` | `chmod 600` the file. Under WSL, move the data folder out of `/mnt/c` |
 | `Account <id>: token rejected, replace ACCOUNT_TOKEN_<id> …` | The token is wrong or expired. Check that it was copied whole, from `sk-ant-oat01-` to the end, and create a new one with `claude setup-token` if needed |

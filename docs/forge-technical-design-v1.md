@@ -485,6 +485,7 @@ repos:
   - id: web
     url: git@github.com:org/product-web.git
     areas: [frontend]
+    packages: "pnpm fetch"                         # optional: downloads the packages once for all containers (12.1)
     stacks: [web]                                 # optional: whose rules agents get (section 4)
     commands: { install: "pnpm i", build: "pnpm build", typecheck: "pnpm tsc", lint: "pnpm lint",
                 test: "pnpm test", coverage: "pnpm test:cov", mutation: "pnpm stryker run" }
@@ -576,6 +577,7 @@ Budget:       60 min
 - One container per agent with its worktree mounted, its own database and ports. For a role with no writing tool (the verifier) the worktree is mounted read-only. No access to the Docker socket, to other worktrees or to the data folder.
 - Gate commands run in a container of the same image, without the provider token, so product code never executes on the host.
 - Agents also get the knowledge base documents of their role (9.1), mounted read-only outside the worktree. Gate commands do not get them. Linear is not on the network allowlist, and its token never enters a container.
+- Packages are downloaded once. A container starts empty, and on a slow network a ticket could spend its whole time budget on the same downloads as the one before it. If the profile names a command for it (`packages`, 11.1), the orchestrator runs it in a container of its own, on a throwaway checkout of `dev`, before the tickets of an epic and only if `dev` has changed; `packages/` of the data folder is mounted there at `/packages`. All other containers get the same folder read-only, so no agent can change what another one uses, and only code that has passed gate 8 runs where it can be written. The core knows only the folder and the command; how a package manager uses the folder is a matter of the image (for pnpm a script in front of it links its store to the folder). A failed download is logged and holds nothing up.
 - Network: an allowlist (package registries, the git host, the provider). Everything else is closed.
   - Containers attach only to a Docker network without a route out (`--internal`): no direct connections and no external DNS. The only exit is one shared HTTP proxy container, which serves the hosts listed in `sandbox.network.allow` of the platform settings (exact names; https on port 443, http on port 80) and refuses the rest. Containers get the proxy through the standard `HTTPS_PROXY` and `HTTP_PROXY` variables, so git works over https only.
   - The proxy and its network are created on demand, named after their configuration, shared by parallel containers and left running between runs; a proxy of an older configuration is removed once no container uses it.
