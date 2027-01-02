@@ -114,6 +114,24 @@ async function proxyNetwork(cfg: DockerSandboxConfig["network"]): Promise<{ name
   return { name, ensure: () => (pending ??= ensure().finally(() => (pending = undefined))) };
 }
 
+const UNITS: Record<string, number> = { b: 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+
+/** Bytes of memory that Docker has for all its containers; NaN if it does not say. */
+async function dockerMemory(): Promise<number> {
+  const info = await exec("docker", ["info", "--format", "{{.MemTotal}}"]);
+  return info.code === 0 ? Number(info.stdout.trim() || NaN) : NaN;
+}
+
+/**
+ * How many containers of the size `memory` (as in `docker run --memory`) fit into Docker's memory at once, at least 1.
+ * More than that can exhaust the machine and freeze it (FR-10, NFR-10). Infinity if the sizes are not known.
+ */
+export async function containersThatFit(memory: string, total: () => Promise<number> = dockerMemory): Promise<number> {
+  const [, size, unit] = /^(\d+)([bkmg]?)$/i.exec(memory) ?? [];
+  const fit = Math.floor((await total()) / (Number(size) * UNITS[(unit || "b").toLowerCase()]!));
+  return Number.isNaN(fit) ? Infinity : Math.max(1, fit);
+}
+
 /**
  * One throwaway container per command: the worktree is mounted at /work, nothing
  * else from the host is except the product documents and the shared packages, and the network is closed except for the allowed hosts.

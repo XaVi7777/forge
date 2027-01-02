@@ -10,7 +10,7 @@ import type { AccountHandle } from "../src/adapter.ts";
 import type { RoleSpec } from "../src/config.ts";
 import { exec, execOk } from "../src/exec.ts";
 import { ticketGate } from "../src/gate.ts";
-import { dockerSandbox } from "../src/sandbox.ts";
+import { containersThatFit, dockerSandbox } from "../src/sandbox.ts";
 
 // Switched off only where no Linux containers exist: the Windows runners of CI.
 const NO_DOCKER = process.env.FORGE_TEST_DOCKER === "off";
@@ -323,6 +323,19 @@ test("an unusable token needs a human, and the agent does not start", async () =
   assert.deepEqual(result.limit, { reason: "rejected" });
   assert.match(result.summary, /600/);
   await assert.rejects(readFile(join(workdir, "made-by-agent.txt")));
+});
+
+test("no more containers at once than the memory of Docker holds at their full limit, and never none", async () => {
+  const gib = 1024 ** 3;
+  assert.equal(await containersThatFit("4g", async () => 11.7 * gib), 2);
+  assert.equal(await containersThatFit("4g", async () => 32 * gib), 8);
+  assert.equal(await containersThatFit("512m", async () => 2 * gib), 4);
+  assert.equal(await containersThatFit("4g", async () => 3 * gib), 1);
+  // Without an answer the setting stays in force.
+  assert.equal(await containersThatFit("4g", async () => NaN), Infinity);
+  // The real Docker of this machine.
+  const real = await containersThatFit("1m");
+  assert.ok(real > 100 && Number.isFinite(real), String(real));
 });
 
 test("a missing image is reported before the run starts", async () => {
