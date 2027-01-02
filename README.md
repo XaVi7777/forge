@@ -365,7 +365,7 @@ npm run forge -- watch --service ~/toy/service --data ~/forge-data [--poll 30]
 
 To keep an issue from Forge, assign it to somebody else or mark it as blocked by another one. If a feature needs the code of another, mark it as blocked by that one. Without the mark Forge judges by the texts: it does not take a feature that needs the code of one it has started and not merged yet.
 
-If a person should review every feature after the merge, set `done: "In Review"` in `statuses`: Forge merges the feature, moves it there, and you move it to Done. Forge does not wait for that: a feature it merged no longer blocks others, because its code is in `dev`. If you send it back to another unfinished status, the features it blocks wait again.
+If a person should review every feature after the merge, set `done: "In Review"` in `statuses`: Forge merges the feature, moves it there, and you move it to Done. Forge does not wait for that: a feature it merged no longer blocks others, because its code is in `dev`. If you send it back to another unfinished status, the features it blocks wait again. Forge's pull request links the issue without closing it. If Linear still moves issues to Done after a merge, turn that off in the settings of the team, in the automation for pull requests.
 
 Stop it with Ctrl+C and start it with the same command; it continues where it was. The computer must stay on. Every feature spends your subscription limit; when all accounts are at their limits, Forge waits.
 

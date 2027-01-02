@@ -155,7 +155,7 @@ async function watch(): Promise<never> {
     run: async (epic, decision) => runEpic(epic, { pool, journal, sandbox, knowledge: await documentsOf(epic, decision) }),
     cleanUp: async (epic) => cleanUp({ dataDir, repos: profile.repos, epic, tickets: (await tracker.all(epic)).map((t) => t.id), token: () => keys.get("GITHUB_TOKEN") }),
     deliver: (epic, feature, remarks) => deliver({
-      dataDir, repos: profile.repos, branch: `epic/${epic}`, token: () => keys.get("GITHUB_TOKEN"), title: `${feature.id}: ${feature.title}`,
+      dataDir, repos: profile.repos, branch: `epic/${epic}`, token: () => keys.get("GITHUB_TOKEN"), issue: feature.id, title: `${feature.id}: ${feature.title}`,
       body: [
         `Built by Forge from ${feature.id}, epic ${epic}: one commit per ticket. The branch as a whole passed the project's checks, a check against the requirements and a security review.`,
         ...(remarks.length > 0 ? [`**Noticed, not fixed**\n${remarks.map((r) => `- ${r}`).join("\n")}`] : []),
