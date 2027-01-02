@@ -14,6 +14,7 @@ import { linearClient } from "./linear.ts";
 import { lockDataDir } from "./lock.ts";
 import { completeEpic, type EpicSummary } from "./epic.ts";
 import { createOrchestrator } from "./orchestrator.ts";
+import { fetchPackages } from "./packages.ts";
 import { createPlanner, planText } from "./planner.ts";
 import { dockerSandbox, type Sandbox } from "./sandbox.ts";
 import { beadsTracker } from "./tracker.ts";
@@ -123,6 +124,7 @@ async function runEpic(epicId: string, on: { pool: AccountPool; journal: Journal
     workspace: gitWorkspace(dataDir, `epic/${epicId}`, gitEnv),
     runId: `run-${new Date().toISOString()}`,
   };
+  await fetchPackages({ ...common, repos: profile.repos, timeoutMs: (profile.budgets?.ticket_minutes ?? settings.limits.ticket_minutes) * 60_000 });
   const orchestrator = createOrchestrator({ ...common, role: await loadRole("executor"), verifier: await loadRole("verifier"), lookVerifier: await loadRole("look-verifier") });
   return completeEpic({
     ...common, runTickets: orchestrator.run,

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { exec, type ExecResult } from "./exec.ts";
 
@@ -16,14 +17,19 @@ export interface SandboxRunOptions {
   readOnly?: boolean;
   /** A folder of product documents, mounted read-only at `KNOWLEDGE_DIR`, outside the worktree (design 9.1). */
   knowledge?: string;
+  /** The command fills the packages that all containers share. Without it they can only read them, at `PACKAGES_DIR`. */
+  packages?: boolean;
 }
 
 /** Where a command finds the folder given as `knowledge`. */
 export const KNOWLEDGE_DIR = "/knowledge";
 
+/** Where the agent image looks for the packages downloaded once for all containers. */
+const PACKAGES_DIR = "/packages";
+
 /**
  * Where agents and product commands run (design 12.1). `workdir` is the only
- * part of the machine the command can change, and besides `knowledge` the only one it can see.
+ * part of the machine the command can change, and besides `knowledge` and the shared packages the only one it can see.
  */
 export interface Sandbox {
   /** Runs a command to completion or timeout. Never rejects. */
@@ -110,13 +116,13 @@ async function proxyNetwork(cfg: DockerSandboxConfig["network"]): Promise<{ name
 
 /**
  * One throwaway container per command: the worktree is mounted at /work, nothing
- * else from the host is except the product documents, and the network is closed except for the allowed hosts.
+ * else from the host is except the product documents and the shared packages, and the network is closed except for the allowed hosts.
  * Throws if Docker or the image is missing.
  *
  * With `owner`, every container carries the data folder of its orchestrator as a label, and the
  * containers an earlier orchestrator of that folder left running are removed first, so that they
  * stop writing into worktrees that are about to be reused (design section 5). The caller must be
- * the only live orchestrator of the data folder (`lockDataDir`).
+ * the only live orchestrator of the data folder (`lockDataDir`). The shared packages lie in `packages/` of that folder.
  */
 export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir: string }): Promise<Sandbox> {
   const probe = await exec("docker", ["image", "inspect", "--format", "ok", cfg.image]);
@@ -128,6 +134,9 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
     const left = (await exec("docker", ["ps", "--all", "--quiet", "--filter", `label=${label}`])).stdout.split("\n").filter(Boolean);
     if (left.length > 0) await exec("docker", ["rm", "--force", ...left]);
   }
+  const packages = owner && join(owner.dataDir, "packages");
+  // Docker would create a missing folder as root.
+  if (packages) await mkdir(packages, { recursive: true });
   // Windows has no user ids, and Docker Desktop lets any container user write to a mounted folder there.
   const { uid, gid } = process.platform === "win32" ? { uid: 1000, gid: 1000 } : userInfo();
   const clientEnv = Object.fromEntries(CLIENT_ENV.map((k) => [k, process.env[k]]));
@@ -152,6 +161,7 @@ export async function dockerSandbox(cfg: DockerSandboxConfig, owner?: { dataDir:
           "--memory", cfg.memory, "--cpus", String(cfg.cpus),
           "--volume", `${workdir}:/work${opts.readOnly ? ":ro" : ""}`, "--workdir", "/work",
           ...(opts.knowledge ? ["--volume", `${opts.knowledge}:${KNOWLEDGE_DIR}:ro`] : []),
+          ...(packages ? ["--volume", `${packages}:${PACKAGES_DIR}${opts.packages ? "" : ":ro"}`] : []),
           // Names only: the values travel in the docker client's environment, not in its arguments.
           ...Object.keys(env).flatMap((k) => ["--env", k]),
           cfg.image, ...argv,

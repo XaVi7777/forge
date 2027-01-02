@@ -38,6 +38,8 @@ export interface RepoProfile {
   id: string;
   url: string;
   commands: Record<string, string>;
+  /** The command that downloads the packages of the repository into the store that all containers share (design 12.1). */
+  packages?: string;
   /** The stacks whose rules agents get: folders of `rules/stacks/` (design section 4). */
   stacks?: string[];
   /** For a repository with a user interface: what it must look like, and how to see it. */

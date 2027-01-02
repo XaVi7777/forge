@@ -45,6 +45,8 @@ export interface Workspace {
    * branch then holds both versions between conflict markers, until a ticket has resolved them.
    */
   epic(repo: RepoProfile): Promise<{ workdir: string; commit: string; diff: string; conflicts: string[] } | undefined>;
+  /** Runs `work` in a throwaway working folder that holds the newest base branch, `dev` or else the default one. */
+  base(repo: RepoProfile, work: (workdir: string, commit: string) => Promise<void>): Promise<void>;
   /** Removes the working folder and the ticket branch. */
   cleanup(repo: RepoProfile, ticketId: string): Promise<void>;
 }
@@ -90,6 +92,8 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
     opened.add(repo.id);
     return dir;
   }
+
+  const baseBranch = async (dir: string) => ((await tryGit(dir, "rev-parse", "--verify", "-q", "origin/dev")).code === 0 ? "origin/dev" : "origin/HEAD");
 
   async function restore(repo: RepoProfile, id: string, commit: string): Promise<void> {
     const wt = workDir(repo, id);
@@ -166,7 +170,7 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
       if (!existsSync(cloneDir(repo))) return undefined;
       const dir = await clone(repo);
       await execOk("git", [...OPTIONS, "fetch", "-q", "origin"], { cwd: dir, env: { ...process.env, ...remoteEnv } });
-      const base = (await tryGit(dir, "rev-parse", "--verify", "-q", "origin/dev")).code === 0 ? "origin/dev" : "origin/HEAD";
+      const base = await baseBranch(dir);
       if ((await git(dir, "rev-list", "--count", `${base}..${epicBranch}`)).trim() === "0") return undefined;
       const lines = async (...args: string[]) => (await git(dir, ...args)).split("\n").filter(Boolean);
       const conflicts = new Set<string>();
@@ -187,6 +191,25 @@ export function gitWorkspace(dataDir: string, epicBranch: string, remoteEnv: Nod
       await restore(repo, "epic", commit);
       return { workdir, commit, diff: await git(dir, "diff", `${base}...${commit}`), conflicts: [...conflicts] };
     }),
+    async base(repo, work) {
+      const workdir = workDir(repo, "base");
+      const drop = (dir: string) => tryGit(dir, "worktree", "remove", "--force", workdir);
+      const { dir, commit } = await locked(repo, async () => {
+        const dir = await clone(repo);
+        await execOk("git", [...OPTIONS, "fetch", "-q", "origin"], { cwd: dir, env: { ...process.env, ...remoteEnv } });
+        const commit = (await git(dir, "rev-parse", await baseBranch(dir))).trim();
+        // Left by a killed orchestrator.
+        await drop(dir);
+        await git(dir, "worktree", "prune");
+        await git(dir, "worktree", "add", "-q", "--detach", workdir, commit);
+        return { dir, commit };
+      });
+      try {
+        await work(workdir, commit);
+      } finally {
+        await locked(repo, () => drop(dir));
+      }
+    },
     cleanup: (repo, id) => locked(repo, async () => {
       const dir = await clone(repo);
       await tryGit(dir, "worktree", "remove", "--force", workDir(repo, id));

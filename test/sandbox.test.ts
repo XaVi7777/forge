@@ -235,6 +235,35 @@ test("the product documents of a role are mounted read-only outside the worktree
   assert.match(result.summary, /--add-dir \/knowledge /);
 });
 
+test("packages downloaded once serve every container, and only Forge can change them", async () => {
+  const sandbox = await dockerSandbox(LIMITS, { dataDir: await tempDir() });
+  const sh = async (script: string, opts = {}) => {
+    const r = await sandbox.run(await tempDir(), ["sh", "-c", script], { timeoutMs: 60_000, ...opts });
+    return (r.stdout + r.stderr).trim();
+  };
+  assert.equal(await sh("echo good > /packages/one && cat /packages/one", { packages: true }), "good");
+  assert.match(await sh("cat /packages/one; echo bad > /packages/one; rm -f /packages/one"), /^good\n.*[Rr]ead-only/);
+  assert.equal(await sh("cat /packages/one"), "good");
+});
+
+test("pnpm in the agent image starts from the downloaded packages and keeps new ones to itself", async () => {
+  const sandbox = await dockerSandbox(LIMITS, { dataDir: await tempDir() });
+  // The image itself is too large for a test: its script, with another command in the place of pnpm.
+  const script = (await readFile(join(import.meta.dirname, "..", "docker", "agent", "pnpm"), "utf8")).replace("exec /usr/local/bin/pnpm", "exec sh ./real");
+  const pnpm = async (real: string, args: string, opts = {}) => {
+    const workdir = await tempDir();
+    await writeFile(join(workdir, "pnpm"), script);
+    await writeFile(join(workdir, "real"), real);
+    const r = await sandbox.run(workdir, ["sh", "-c", `export npm_config_store_dir=/home/agent/store; sh ./pnpm ${args}`], { timeoutMs: 60_000, ...opts });
+    return (r.stdout + r.stderr).trim();
+  };
+  assert.equal(await pnpm("echo \"$npm_config_store_dir\"", "install"), "/home/agent/store", "nothing is downloaded yet");
+  await pnpm('mkdir -p "$npm_config_store_dir/v1" && echo one > "$npm_config_store_dir/v1/a"', "fetch", { packages: true });
+  assert.equal(await pnpm('cd "$npm_config_store_dir/v1" && cat a && echo two > b && cat b', "--silent install"), "one\ntwo");
+  assert.equal(await pnpm('ls "$npm_config_store_dir/v1"', "install"), "a", "what one container added, no other gets");
+  assert.match(await pnpm('ls "$npm_config_store_dir"', "test"), /No such file/, "a command that installs nothing does not wait for the links");
+});
+
 test("a timed out agent is reported as failed and its container is removed", async () => {
   const workdir = await tempDir();
   const adapter = claudeAdapter({ sandbox: await dockerSandbox(LIMITS) });

@@ -15,6 +15,8 @@ COPY --chmod=755 compare.cjs /usr/local/bin/compare
 RUN rm /usr/bin/pkill
 COPY --chmod=755 pkill /usr/bin/pkill
 COPY --chmod=755 pkill /usr/bin/killall
+# Before pnpm itself in PATH.
+COPY --chmod=755 pnpm /usr/local/sbin/pnpm
 # Outside the worktree, or pnpm keeps its store there and it gets into the ticket's commit.
 ENV npm_config_store_dir=/home/agent/.pnpm-store
 RUN mkdir -p /home/agent && chmod 1777 /home/agent
