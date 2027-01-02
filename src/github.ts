@@ -32,10 +32,15 @@ export interface DeliveryOptions {
   dataDir: string;
   repos: RepoProfile[];
   branch: string;
+  /** The issue this is built for. The pull request is linked to it, but closes neither it nor another: a human does. */
+  issue: string;
   title: string;
   body: string;
   token: () => string;
 }
+
+/** Issue numbers as Linear does not recognise them. It closes an issue when a pull request with its number in the title is merged. */
+const unlinked = (text: string) => text.replace(/\b([A-Z][A-Z0-9]*)-(\d+)\b/g, "$1 $2");
 
 const CI_START_MS = 5 * 60_000; // how long after opening a pull request its workflows may still be missing
 
@@ -109,7 +114,7 @@ export async function deliver(opts: DeliveryOptions, api = "https://api.github.c
 
     await execOk("git", ["push", "-q", `https://github.com/${repo}.git`, `${branch}:${branch}`], { cwd: cloneDir, env: { ...process.env, ...gitAuth(opts.token()) } });
     const base = hasDev ? "dev" : (await request("GET", "")).default_branch;
-    const pull = pulls.find((p) => p.state === "open") ?? (await request("POST", "/pulls", { title: opts.title, body: opts.body, head: branch, base }));
+    const pull = pulls.find((p) => p.state === "open") ?? (await request("POST", "/pulls", { title: unlinked(opts.title), body: `Part of ${opts.issue}.\n\n${unlinked(opts.body)}`, head: branch, base }));
     if (base !== "dev") {
       merged = false;
       lines.push(`${id}: ${pull.html_url} into \`${base}\``);

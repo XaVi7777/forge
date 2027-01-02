@@ -69,7 +69,7 @@ async function github(ids: string[], branch = "dev", workflow?: string) {
       repos: ids.map((id) => ({ id, url: id === "app" ? "git@github.com:o/r.git" : `/${id}`, commands: {} })),
     }),
     go: () => deliver({
-      dataDir: join(root, "data"), branch: "epic/x", title: "T", body: "B", token: () => "secret",
+      dataDir: join(root, "data"), branch: "epic/x", issue: "MOD-60", title: "MOD-60: Finish MOD-34: T", body: "B. Fixes MOD-34.", token: () => "secret",
       repos: ids.map((id) => ({ id, url: id === "app" ? "git@github.com:o/r.git" : `/${id}`, commands: {} })),
     }, `http://127.0.0.1:${(server.address() as AddressInfo).port}`),
     close: () => {
@@ -94,6 +94,8 @@ test("a checked epic is merged into dev through a pull request once its workflow
     assert.deepEqual(await g.go(), done);
     assert.deepEqual(await g.go(), done, "a restart after the merge");
     assert.equal(g.hub.pulls.length, 1);
+    // Linear closes every issue whose number it finds in a title, and after words such as "fixes" in a text.
+    assert.deepEqual([g.hub.pulls[0].title, g.hub.pulls[0].body], ["MOD 60: Finish MOD 34: T", "Part of MOD-60.\n\nB. Fixes MOD 34."]);
     const commit = (await execOk("git", ["rev-parse", "epic/x"], { cwd: g.remote })).trim();
     assert.deepEqual(g.hub.merges, [{ sha: commit, merge_method: "merge" }], "exactly the commit that was checked");
     assert.deepEqual([...g.hub.auth], ["Bearer secret"]);
