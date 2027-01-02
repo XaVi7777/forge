@@ -29,6 +29,8 @@ export interface AgentRequest {
 export interface AgentResult {
   status: "done" | "failed" | "limit" | "crash";
   summary: string;
+  /** With status "failed": the call was ended by its time budget, not by the agent. */
+  timedOut?: boolean;
   /**
    * With status "limit": why the account could not serve the call. `exhausted` is a used-up
    * limit window, with its reset time when the provider reports one; `rejected` is a token
